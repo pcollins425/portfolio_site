@@ -253,41 +253,93 @@ def _fsr_ladder_for_project(
     ims_id: str | None,
     ims_status: str | None,
     has_catalog: bool,
+    catalog_line_count: int,
     catalog_only: bool,
     days: list[dict[str, Any]],
     pause_until: date | None,
+    date_start: date | None,
+    date_end: date | None,
     today: date,
 ) -> str:
     """Derive FSR calendar ladder (Paul 2026-12-01).
 
-    In progress: has fsr_day with work_date <= today, and that latest day is
-    is_complete = 0 / blank. Catalog link or IMS Completed => completed.
+    - Submitted / Completed / Paused: driven by ``fsr_day`` (+ pause columns).
+    - Scheduled: has schedule/plan details (``fsr_day`` rows and/or catalog
+      detail lines) and the project day has not started yet.
+    - In progress: it is (or has reached) the project day and the latest due
+      ``fsr_day`` is incomplete/blank.
+    Catalog alone does **not** force Completed — ``fsr_day.is_complete`` does.
     """
     if pause_until and pause_until >= today:
         return "paused"
-    status_u = (ims_status or "").strip().upper()
-    if has_catalog or catalog_only or status_u == "COMPLETED":
-        return "completed"
-    if not ims_id:
-        return "scheduled"
 
-    due = []
+    # Pre-eMaint catalog-only headers stay Completed (no fsr_day).
+    if catalog_only and has_catalog:
+        return "completed"
+
+    has_details = bool(days) or (has_catalog and catalog_line_count > 0) or (
+        has_catalog and catalog_only
+    )
+
+    due: list[dict[str, Any]] = []
     for d in days:
         wd = _parse_day(d.get("work_date"))
         if wd is not None and wd <= today:
             due.append(d)
-    if not due:
+
+    def _day_incomplete(row: dict[str, Any]) -> bool:
+        complete = row.get("is_complete")
+        return complete is None or complete is False or complete == 0
+
+    # fsr_day-driven complete / submitted
+    if due:
+        latest = max(
+            due,
+            key=lambda d: (
+                int(d.get("day_number") or 0),
+                _parse_day(d.get("work_date")) or date.min,
+            ),
+        )
+        if not _day_incomplete(latest):
+            # Complete on fsr_day: catalog/printout details ⇒ Completed; else Submitted
+            if has_catalog and catalog_line_count > 0:
+                return "completed"
+            if has_catalog:
+                return "completed"
+            return "submitted_pending"
+
+    # In progress: project day (today in IMS span or a work_date == today / due)
+    on_project_day = False
+    if any(_parse_day(d.get("work_date")) == today for d in days):
+        on_project_day = True
+    elif date_start is not None:
+        span_end = date_end or date_start
+        if date_start <= today <= span_end:
+            on_project_day = True
+    elif due:
+        # Reached first work day already (past or today) and still incomplete
+        on_project_day = True
+
+    if on_project_day:
+        if due and _day_incomplete(
+            max(
+                due,
+                key=lambda d: (
+                    int(d.get("day_number") or 0),
+                    _parse_day(d.get("work_date")) or date.min,
+                ),
+            )
+        ):
+            return "in_progress"
+        if not due:
+            # Project day but no fsr_day shell yet
+            return "in_progress"
+
+    # Scheduled: has details, but project day not started
+    if has_details and not due and not on_project_day:
         return "scheduled"
 
-    latest = max(
-        due,
-        key=lambda d: (int(d.get("day_number") or 0), _parse_day(d.get("work_date")) or date.min),
-    )
-    complete = latest.get("is_complete")
-    incomplete = complete is None or complete is False or complete == 0
-    if incomplete:
-        return "in_progress"
-    return "submitted_pending"
+    return ""
 
 
 def _load_fsr_ladder_maps(ims_ids: list[str]) -> tuple[dict[str, list[dict]], dict[str, date | None]]:
@@ -349,16 +401,22 @@ def _attach_fsr_ladder(projects: list[dict[str, Any]], *, today: date | None = N
     days_by, pause_by = _load_fsr_ladder_maps(ims_ids)
     for p in projects:
         ims_id = None if p.get("catalog_only") else (p.get("reference_key") or None)
-        has_catalog = bool(p.get("matching_catalog"))
-        p["fsr_ladder"] = _fsr_ladder_for_project(
+        catalog = p.get("matching_catalog") or {}
+        has_catalog = bool(catalog)
+        line_count = int(catalog.get("line_count") or 0) if has_catalog else 0
+        ladder = _fsr_ladder_for_project(
             ims_id=ims_id,
             ims_status=p.get("status"),
             has_catalog=has_catalog,
+            catalog_line_count=line_count,
             catalog_only=bool(p.get("catalog_only")),
             days=days_by.get(str(ims_id), []) if ims_id else [],
             pause_until=pause_by.get(str(ims_id)) if ims_id else None,
+            date_start=_parse_day(p.get("date_start")),
+            date_end=_parse_day(p.get("date_end")),
             today=today,
         )
+        p["fsr_ladder"] = ladder or None
 
 
 def _assert_calendar(user: dict[str, Any] | None) -> None:

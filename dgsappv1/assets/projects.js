@@ -180,8 +180,6 @@
 
   function resolveFsrLadder(p) {
     if (p && p.fsr_ladder) return String(p.fsr_ladder);
-    // Fallback if API not rebuilt yet: catalog link ⇒ completed
-    if (p && p.matching_catalog) return "completed";
     return "";
   }
 
