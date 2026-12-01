@@ -1053,8 +1053,15 @@ def casino_detail(
                     if catalog_key
                     else None
                 ),
+                "catalog_only": False,
             }
         )
+    try:
+        from app.routers.projects import _attach_fsr_ladder
+
+        _attach_fsr_ladder(ims_projects)
+    except Exception:
+        pass
 
     payload = {
         "reference_key": _json_value(r.get("reference_key")),
