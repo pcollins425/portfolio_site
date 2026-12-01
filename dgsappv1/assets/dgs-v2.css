@@ -4527,18 +4527,40 @@ body.dgs-software-vault-v2 .dgs-v2-layout-dialog-actions {
   line-height: 1.3;
   padding: 2px 6px;
   border-radius: 5px;
-  background: rgba(110, 181, 255, 0.12);
-  border: 1px solid rgba(110, 181, 255, 0.16);
-  color: #b9d9ff;
+  /* Default / no ladder: slate */
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #cbd5e1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.dgs-prj-cal-chip.has-details {
+/* Ladder chip colors (catalog lines alone no longer force green). */
+.dgs-prj-cal-chip--scheduled {
+  background: rgba(110, 181, 255, 0.12);
+  border-color: rgba(110, 181, 255, 0.22);
+  color: #b9d9ff;
+}
+.dgs-prj-cal-chip--in_progress {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.3);
+  color: #fbbf24;
+}
+.dgs-prj-cal-chip--submitted_pending {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.28);
+  color: #7dd3fc;
+}
+.dgs-prj-cal-chip--completed {
   background: rgba(34, 197, 94, 0.12);
   border-color: rgba(34, 197, 94, 0.22);
   color: #a7f3c4;
+}
+.dgs-prj-cal-chip--paused {
+  background: rgba(167, 139, 250, 0.14);
+  border-color: rgba(167, 139, 250, 0.3);
+  color: #c4b5fd;
 }
 
 .dgs-prj-cal-more {
@@ -4643,9 +4665,9 @@ body.dgs-projects-v2 .dgs-prj-ims-split .dgs-v2-list-panel {
 
 /* FSR ladder variants (default / --completed = green) */
 .dgs-prj-badge--scheduled {
-  background: rgba(148, 163, 184, 0.14);
-  border-color: rgba(148, 163, 184, 0.32);
-  color: #cbd5e1;
+  background: rgba(110, 181, 255, 0.14);
+  border-color: rgba(110, 181, 255, 0.32);
+  color: #b9d9ff;
 }
 .dgs-prj-badge--in_progress {
   background: rgba(245, 158, 11, 0.16);
@@ -6247,7 +6269,7 @@ body.dgs-projects-v2 .dgs-v2-detail-backdrop {
     flex-shrink: 0;
   }
 
-  body.dgs-projects-v2 .dgs-prj-cal-day.has-projects.has-details::after {
+  body.dgs-projects-v2 .dgs-prj-cal-day.has-projects.has-completed::after {
     background: #34d399;
   }
 }

@@ -389,7 +389,10 @@
     if (today) cell.classList.add("is-today");
     if (selected) cell.classList.add("is-selected");
     if (projects.length) cell.classList.add("has-projects");
-    if (projects.some((p) => p.matching_catalog)) cell.classList.add("has-details");
+    // Day accent: green only when something on that day is Completed (not merely catalog lines).
+    if (projects.some((p) => resolveFsrLadder(p) === "completed")) {
+      cell.classList.add("has-completed");
+    }
 
     const num = document.createElement("div");
     num.className = "dgs-prj-cal-day-num";
@@ -402,10 +405,15 @@
       for (const p of projects.slice(0, 3)) {
         const chip = document.createElement("div");
         chip.className = "dgs-prj-cal-chip";
-        if (p.matching_catalog) chip.classList.add("has-details");
+        const ladder = resolveFsrLadder(p);
+        if (ladder && FSR_LADDER_LABELS[ladder]) {
+          chip.classList.add(`dgs-prj-cal-chip--${ladder}`);
+        }
         const label = projectLabel(p);
         chip.textContent = label;
-        chip.title = label;
+        chip.title = ladder && FSR_LADDER_LABELS[ladder]
+          ? `${label} · ${FSR_LADDER_LABELS[ladder]}`
+          : label;
         box.appendChild(chip);
       }
       if (projects.length > 3) {

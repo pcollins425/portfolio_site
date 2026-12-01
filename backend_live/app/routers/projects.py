@@ -263,12 +263,14 @@ def _fsr_ladder_for_project(
 ) -> str:
     """Derive FSR calendar ladder (Paul 2026-12-01).
 
-    - Submitted / Completed / Paused: driven by ``fsr_day`` (+ pause columns).
-    - Scheduled: has schedule/plan details (``fsr_day`` rows and/or catalog
-      detail lines) and the project day has not started yet.
-    - In progress: it is (or has reached) the project day and the latest due
-      ``fsr_day`` is incomplete/blank.
-    Catalog alone does **not** force Completed — ``fsr_day.is_complete`` does.
+    Model of reality: ``fsr_day`` rows exist only after a project has started
+    (no future-project shells). Badge rules:
+
+    - Paused / Submitted / Completed: ``fsr_day`` (+ pause / catalog confirm).
+    - Scheduled: **project detail lines** exist and the project has **not**
+      started yet. ``fsr_day`` never drives Scheduled.
+    - In progress: project has started and the latest due ``fsr_day`` is
+      incomplete/blank (or no day row yet on/after start).
     """
     if pause_until and pause_until >= today:
         return "paused"
@@ -277,9 +279,7 @@ def _fsr_ladder_for_project(
     if catalog_only and has_catalog:
         return "completed"
 
-    has_details = bool(days) or (has_catalog and catalog_line_count > 0) or (
-        has_catalog and catalog_only
-    )
+    has_project_lines = catalog_line_count > 0
 
     due: list[dict[str, Any]] = []
     for d in days:
@@ -308,19 +308,14 @@ def _fsr_ladder_for_project(
                 return "completed"
             return "submitted_pending"
 
-    # In progress: project day (today in IMS span or a work_date == today / due)
-    on_project_day = False
-    if any(_parse_day(d.get("work_date")) == today for d in days):
-        on_project_day = True
-    elif date_start is not None:
-        span_end = date_end or date_start
-        if date_start <= today <= span_end:
-            on_project_day = True
+    # Started = IMS start reached (or a due fsr_day already exists).
+    project_started = False
+    if date_start is not None and date_start <= today:
+        project_started = True
     elif due:
-        # Reached first work day already (past or today) and still incomplete
-        on_project_day = True
+        project_started = True
 
-    if on_project_day:
+    if project_started:
         if due and _day_incomplete(
             max(
                 due,
@@ -332,11 +327,11 @@ def _fsr_ladder_for_project(
         ):
             return "in_progress"
         if not due:
-            # Project day but no fsr_day shell yet
+            # Project started but no fsr_day yet (created on first submit path)
             return "in_progress"
 
-    # Scheduled: has details, but project day not started
-    if has_details and not due and not on_project_day:
+    # Scheduled: project lines exist, project not started. No fsr_day involved.
+    if has_project_lines and not project_started:
         return "scheduled"
 
     return ""

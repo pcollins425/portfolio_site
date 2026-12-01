@@ -596,7 +596,7 @@
         const dates = [p.date_start ? fmtDate(p.date_start) : "", p.date_end ? fmtDate(p.date_end) : ""]
           .filter(Boolean)
           .join(" – ");
-        const ladder = p.fsr_ladder || (p.matching_catalog ? "completed" : "");
+        const ladder = p.fsr_ladder || "";
         const ladderLabels = {
           scheduled: "Scheduled",
           in_progress: "In Progress",
