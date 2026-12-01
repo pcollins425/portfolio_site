@@ -4641,6 +4641,33 @@ body.dgs-projects-v2 .dgs-prj-ims-split .dgs-v2-list-panel {
   white-space: nowrap;
 }
 
+/* FSR ladder variants (default / --completed = green) */
+.dgs-prj-badge--scheduled {
+  background: rgba(148, 163, 184, 0.14);
+  border-color: rgba(148, 163, 184, 0.32);
+  color: #cbd5e1;
+}
+.dgs-prj-badge--in_progress {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #fbbf24;
+}
+.dgs-prj-badge--submitted_pending {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.32);
+  color: #7dd3fc;
+}
+.dgs-prj-badge--completed {
+  background: rgba(34, 197, 94, 0.14);
+  border-color: rgba(34, 197, 94, 0.28);
+  color: #86efac;
+}
+.dgs-prj-badge--paused {
+  background: rgba(167, 139, 250, 0.16);
+  border-color: rgba(167, 139, 250, 0.35);
+  color: #c4b5fd;
+}
+
 /* --- Calendar drawer (dark restyle of dgs.css drawer) --- */
 
 .dgs-prj-drawer {

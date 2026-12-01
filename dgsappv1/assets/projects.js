@@ -170,6 +170,28 @@
     return d.toLocaleDateString(undefined, { year: "numeric", month: "2-digit", day: "2-digit" });
   }
 
+  const FSR_LADDER_LABELS = {
+    scheduled: "Scheduled",
+    in_progress: "In Progress",
+    submitted_pending: "Submitted",
+    completed: "Completed",
+    paused: "Paused",
+  };
+
+  function resolveFsrLadder(p) {
+    if (p && p.fsr_ladder) return String(p.fsr_ladder);
+    // Fallback if API not rebuilt yet: catalog link ⇒ completed
+    if (p && p.matching_catalog) return "completed";
+    return "";
+  }
+
+  function fsrLadderBadge(p, { empty = "" } = {}) {
+    const key = resolveFsrLadder(p);
+    const label = FSR_LADDER_LABELS[key];
+    if (!label) return empty;
+    return `<span class="dgs-prj-badge dgs-prj-badge--${esc(key)}">${esc(label)}</span>`;
+  }
+
   /* ================= view toggle ================= */
 
   function setView(view, { push = true } = {}) {
@@ -451,9 +473,7 @@
       .map((p) => {
         const title = projectLabel(p);
         const noCasino = !p.casino_id;
-        const badge = p.matching_catalog
-          ? `<span class="dgs-prj-badge">Completed</span>`
-          : "";
+        const badge = fsrLadderBadge(p);
         const dates = [p.date_start ? `Start ${fmtDate(p.date_start)}` : "", p.date_end ? `End ${fmtDate(p.date_end)}` : ""]
           .filter(Boolean)
           .join(" · ");
@@ -497,13 +517,14 @@
     els["cal-detail-title"].textContent = projectLabel(p);
 
     let html = "";
+    const ladderBadge = fsrLadderBadge(p);
     if (p.matching_catalog) {
       const ref = p.matching_catalog.reference_key;
       const lineCount = p.matching_catalog.line_count || 0;
       const openPrintout = lineCount > 0;
       html += `
         <div class="dgs-prj-drawer-cta">
-          <span class="dgs-prj-badge">Completed</span>
+          ${ladderBadge}
           <button type="button" class="dgs-v2-btn dgs-v2-btn--primary"
             data-open-catalog="${esc(ref)}"
             data-open-printout="${openPrintout ? "1" : "0"}">
@@ -514,6 +535,8 @@
         html += `<div class="dgs-v2-section-label">Catalog notation</div>`;
         html += `<div class="dgs-prj-notation">${esc(p.matching_catalog.notes)}</div>`;
       }
+    } else if (ladderBadge) {
+      html += `<div class="dgs-prj-drawer-cta">${ladderBadge}</div>`;
     }
     html += `<div class="dgs-v2-section-label">Basic information</div>`;
     html += drawerField("Project number", p.project_no);
@@ -597,9 +620,7 @@
   function renderImsList() {
     els["ims-tbody"].innerHTML = state.imsItems
       .map((row) => {
-        const badge = row.matching_catalog
-          ? `<span class="dgs-prj-badge">Completed</span>`
-          : "—";
+        const badge = fsrLadderBadge(row, { empty: "—" });
         return `
         <tr data-key="${esc(row.reference_key)}" class="${row.reference_key === state.imsSelectedKey ? "selected" : ""}">
           <td class="mono">${esc(row.project_no || row.reference_key || "—")}</td>

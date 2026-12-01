@@ -596,8 +596,16 @@
         const dates = [p.date_start ? fmtDate(p.date_start) : "", p.date_end ? fmtDate(p.date_end) : ""]
           .filter(Boolean)
           .join(" – ");
-        const badge = p.matching_catalog
-          ? `<span class="dgs-prj-badge">Completed</span>`
+        const ladder = p.fsr_ladder || (p.matching_catalog ? "completed" : "");
+        const ladderLabels = {
+          scheduled: "Scheduled",
+          in_progress: "In Progress",
+          submitted_pending: "Submitted",
+          completed: "Completed",
+          paused: "Paused",
+        };
+        const badge = ladderLabels[ladder]
+          ? `<span class="dgs-prj-badge dgs-prj-badge--${esc(ladder)}">${esc(ladderLabels[ladder])}</span>`
           : "";
         return `
           <a class="dgs-v2-casino-ims-row" href="${esc(imsProjectHref(d.reference_key, p))}">

@@ -238,6 +238,129 @@ def _date_only(v: Any) -> str | None:
     return str(v)[:10]
 
 
+def _parse_day(v: Any) -> date | None:
+    raw = _date_only(v)
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
+def _fsr_ladder_for_project(
+    *,
+    ims_id: str | None,
+    ims_status: str | None,
+    has_catalog: bool,
+    catalog_only: bool,
+    days: list[dict[str, Any]],
+    pause_until: date | None,
+    today: date,
+) -> str:
+    """Derive FSR calendar ladder (Paul 2026-12-01).
+
+    In progress: has fsr_day with work_date <= today, and that latest day is
+    is_complete = 0 / blank. Catalog link or IMS Completed => completed.
+    """
+    if pause_until and pause_until >= today:
+        return "paused"
+    status_u = (ims_status or "").strip().upper()
+    if has_catalog or catalog_only or status_u == "COMPLETED":
+        return "completed"
+    if not ims_id:
+        return "scheduled"
+
+    due = []
+    for d in days:
+        wd = _parse_day(d.get("work_date"))
+        if wd is not None and wd <= today:
+            due.append(d)
+    if not due:
+        return "scheduled"
+
+    latest = max(
+        due,
+        key=lambda d: (int(d.get("day_number") or 0), _parse_day(d.get("work_date")) or date.min),
+    )
+    complete = latest.get("is_complete")
+    incomplete = complete is None or complete is False or complete == 0
+    if incomplete:
+        return "in_progress"
+    return "submitted_pending"
+
+
+def _load_fsr_ladder_maps(ims_ids: list[str]) -> tuple[dict[str, list[dict]], dict[str, date | None]]:
+    """Batch-load fsr_day rows + notification pause by ims_id."""
+    ids = [i for i in dict.fromkeys(ims_ids) if i]
+    days_by: dict[str, list[dict]] = {i: [] for i in ids}
+    pause_by: dict[str, date | None] = {i: None for i in ids}
+    if not ids:
+        return days_by, pause_by
+
+    # Chunk IN lists for safety
+    chunk = 200
+    for i in range(0, len(ids), chunk):
+        part = ids[i : i + chunk]
+        placeholders = ",".join(["%s"] * len(part))
+        try:
+            day_rows = _query(
+                f"""
+                SELECT ims_id, day_number, work_date, is_complete, submitted_at
+                FROM projects.fsr_day
+                WHERE ims_id IN ({placeholders})
+                """,
+                tuple(part),
+            )
+        except Exception:
+            day_rows = []
+        for r in day_rows:
+            key = str(r.get("ims_id") or "")
+            if key in days_by:
+                days_by[key].append(r)
+
+        try:
+            pause_rows = _query(
+                f"""
+                SELECT ims_id, notification_pause_until
+                FROM projects.fsr_worksheet_source
+                WHERE ims_id IN ({placeholders})
+                """,
+                tuple(part),
+            )
+        except Exception:
+            pause_rows = []
+        for r in pause_rows:
+            key = str(r.get("ims_id") or "")
+            if key in pause_by:
+                pause_by[key] = _parse_day(r.get("notification_pause_until"))
+
+    return days_by, pause_by
+
+
+def _attach_fsr_ladder(projects: list[dict[str, Any]], *, today: date | None = None) -> None:
+    """Mutate project dicts in place with ``fsr_ladder``."""
+    today = today or date.today()
+    ims_ids = [
+        str(p["reference_key"])
+        for p in projects
+        if p.get("reference_key") and not p.get("catalog_only")
+    ]
+    days_by, pause_by = _load_fsr_ladder_maps(ims_ids)
+    for p in projects:
+        ims_id = None if p.get("catalog_only") else (p.get("reference_key") or None)
+        has_catalog = bool(p.get("matching_catalog"))
+        p["fsr_ladder"] = _fsr_ladder_for_project(
+            ims_id=ims_id,
+            ims_status=p.get("status"),
+            has_catalog=has_catalog,
+            catalog_only=bool(p.get("catalog_only")),
+            days=days_by.get(str(ims_id), []) if ims_id else [],
+            pause_until=pause_by.get(str(ims_id)) if ims_id else None,
+            today=today,
+        )
+
+
 def _assert_calendar(user: dict[str, Any] | None) -> None:
     if user is None:
         return
@@ -384,8 +507,10 @@ def ims_list(
                     if catalog_key
                     else None
                 ),
+                "catalog_only": False,
             }
         )
+    _attach_fsr_ladder(items)
 
     return {
         "items": items,
@@ -552,6 +677,7 @@ def projects_calendar(
                 ),
             }
         )
+    _attach_fsr_ladder(projects)
 
     projects_by_date: dict[str, list[dict]] = {}
     for project in projects:
