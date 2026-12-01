@@ -597,7 +597,7 @@
           .filter(Boolean)
           .join(" – ");
         const badge = p.matching_catalog
-          ? `<span class="dgs-prj-badge">Details Available</span>`
+          ? `<span class="dgs-prj-badge">Completed</span>`
           : "";
         return `
           <a class="dgs-v2-casino-ims-row" href="${esc(imsProjectHref(d.reference_key, p))}">

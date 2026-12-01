@@ -452,7 +452,7 @@
         const title = projectLabel(p);
         const noCasino = !p.casino_id;
         const badge = p.matching_catalog
-          ? `<span class="dgs-prj-badge">Details Available</span>`
+          ? `<span class="dgs-prj-badge">Completed</span>`
           : "";
         const dates = [p.date_start ? `Start ${fmtDate(p.date_start)}` : "", p.date_end ? `End ${fmtDate(p.date_end)}` : ""]
           .filter(Boolean)
@@ -503,7 +503,7 @@
       const openPrintout = lineCount > 0;
       html += `
         <div class="dgs-prj-drawer-cta">
-          <span class="dgs-prj-badge">Details Available</span>
+          <span class="dgs-prj-badge">Completed</span>
           <button type="button" class="dgs-v2-btn dgs-v2-btn--primary"
             data-open-catalog="${esc(ref)}"
             data-open-printout="${openPrintout ? "1" : "0"}">
@@ -598,7 +598,7 @@
     els["ims-tbody"].innerHTML = state.imsItems
       .map((row) => {
         const badge = row.matching_catalog
-          ? `<span class="dgs-prj-badge">Details Available</span>`
+          ? `<span class="dgs-prj-badge">Completed</span>`
           : "—";
         return `
         <tr data-key="${esc(row.reference_key)}" class="${row.reference_key === state.imsSelectedKey ? "selected" : ""}">

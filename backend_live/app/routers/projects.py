@@ -3,7 +3,7 @@
 Read-only v1 (2026-07-09 plan):
   - GET /api/projects/calendar          — IMS schedule rows for a date window,
     plus pre-eMaint catalog headers (``ims_id`` NULL), grouped per day, with
-    catalog cross-link ("Details Available")
+    catalog cross-link ("Completed" badge; was "Details Available")
   - GET /api/projects/ims               — IMS list for one casino (catalog-style)
   - GET /api/projects/catalog           — catalog headers (search + paging)
   - GET /api/projects/catalog/{ref}     — header + per-action line summary
@@ -410,7 +410,7 @@ def projects_calendar(
       1. ``projects.ims`` (eMaint schedule), with catalog link when ``pc.ims_id`` matches
       2. Pre-eMaint ``projects.project_catalog`` rows with ``ims_id`` NULL (text
          ``ims_project_number`` such as ``CH - 102``) — appear under their own
-         catalog key so "Details Available" opens the catalog drawer
+         catalog key so "Completed" badge opens the catalog drawer
 
     Multi-day projects appear under every day they span inside the window.
     """
