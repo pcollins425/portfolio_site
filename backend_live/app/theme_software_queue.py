@@ -103,22 +103,103 @@ def _parse_json_field(val: Any) -> Any:
     return val
 
 
-def _row_to_flag(row: dict[str, Any]) -> dict[str, Any]:
+def _vendor_name_map(vendor_ids: list[str]) -> dict[str, str]:
+    ids = sorted({str(v).strip() for v in vendor_ids if v})
+    if not ids:
+        return {}
+    placeholders = ", ".join(["%s"] * len(ids))
+    try:
+        rows = _query(
+            f"""
+            SELECT reference_key, vendor_name
+            FROM vendors.vendors
+            WHERE reference_key IN ({placeholders})
+            """,
+            tuple(ids),
+        )
+    except Exception:
+        return {}
+    return {
+        str(r["reference_key"]): str(r.get("vendor_name") or r["reference_key"])
+        for r in rows
+    }
+
+
+def _theme_label_map(theme_ids: list[str]) -> dict[str, dict[str, str]]:
+    ids = sorted({str(t).strip() for t in theme_ids if t})
+    if not ids:
+        return {}
+    placeholders = ", ".join(["%s"] * len(ids))
+    try:
+        rows = _query(
+            f"""
+            SELECT t.reference_key, t.theme_name, t.vendor_id, v.vendor_name
+            FROM vendors.themes t
+            LEFT JOIN vendors.vendors v ON v.reference_key = t.vendor_id
+            WHERE t.reference_key IN ({placeholders})
+            """,
+            tuple(ids),
+        )
+    except Exception:
+        return {}
+    out: dict[str, dict[str, str]] = {}
+    for r in rows:
+        out[str(r["reference_key"])] = {
+            "theme_name": str(r.get("theme_name") or ""),
+            "vendor_id": str(r.get("vendor_id") or ""),
+            "vendor_name": str(r.get("vendor_name") or r.get("vendor_id") or ""),
+        }
+    return out
+
+
+def _row_to_flag(
+    row: dict[str, Any],
+    *,
+    vendor_names: dict[str, str] | None = None,
+    theme_labels: dict[str, dict[str, str]] | None = None,
+) -> dict[str, Any]:
+    vendor_names = vendor_names or {}
+    theme_labels = theme_labels or {}
+    vendor_id = row.get("vendor_id")
+    near_id = row.get("near_miss_theme_id")
+    near_meta = theme_labels.get(str(near_id or ""), {})
+    near_misses = _parse_json_field(row.get("near_miss_json"))
+    if isinstance(near_misses, list):
+        enriched = []
+        for m in near_misses:
+            if not isinstance(m, dict):
+                continue
+            item = dict(m)
+            vid = str(item.get("vendor_id") or "")
+            if not item.get("vendor_name") and vid:
+                item["vendor_name"] = vendor_names.get(vid) or theme_labels.get(
+                    str(item.get("theme_id") or ""), {}
+                ).get("vendor_name")
+            enriched.append(item)
+        near_misses = enriched
     return {
         "id": str(row["id"]),
         "fingerprint": row.get("fingerprint"),
         "kind": row.get("kind"),
         "status": row.get("status"),
-        "vendor_id": row.get("vendor_id"),
+        "vendor_id": vendor_id,
+        "vendor_name": (
+            row.get("vendor_name")
+            or vendor_names.get(str(vendor_id or ""))
+            or None
+        ),
         "theme_hint": row.get("theme_hint"),
         "theme_hint_normalized": row.get("theme_hint_normalized"),
         "proposed_theme_name": row.get("proposed_theme_name"),
-        "near_miss_theme_id": row.get("near_miss_theme_id"),
+        "near_miss_theme_id": near_id,
+        "near_miss_theme_name": near_meta.get("theme_name") or None,
+        "near_miss_vendor_name": near_meta.get("vendor_name") or None,
         "near_miss_score": row.get("near_miss_score"),
-        "near_misses": _parse_json_field(row.get("near_miss_json")),
+        "near_misses": near_misses,
         "media_hint": row.get("media_hint"),
         "os_hint": row.get("os_hint"),
         "cabinet_hint": row.get("cabinet_hint"),
+        "cabinet_name": row.get("cabinet_name"),
         "theme_id": row.get("theme_id"),
         "chosen_theme_id": row.get("chosen_theme_id"),
         "chosen_software_id": row.get("chosen_software_id"),
@@ -159,8 +240,9 @@ def _score_near_misses(
                 t.reference_key AS theme_id,
                 t.theme_name,
                 t.vendor_id,
-                CAST(NULL AS nvarchar(200)) AS vendor_name
+                v.vendor_name
             FROM vendors.themes t
+            LEFT JOIN vendors.vendors v ON v.reference_key = t.vendor_id
             WHERE (t.delete_request IS NULL OR LTRIM(RTRIM(t.delete_request)) = N'')
               AND t.reference_key <> N'{_TBD_THEME}'
               {vendor_clause}
@@ -169,7 +251,25 @@ def _score_near_misses(
             tuple(params) if params else None,
         )
     except Exception:
-        return None, None, []
+        # Fallback without vendors join if login lacks SELECT
+        try:
+            rows = _query(
+                f"""
+                SELECT TOP (80)
+                    t.reference_key AS theme_id,
+                    t.theme_name,
+                    t.vendor_id,
+                    CAST(NULL AS nvarchar(200)) AS vendor_name
+                FROM vendors.themes t
+                WHERE (t.delete_request IS NULL OR LTRIM(RTRIM(t.delete_request)) = N'')
+                  AND t.reference_key <> N'{_TBD_THEME}'
+                  {vendor_clause}
+                ORDER BY t.theme_name
+                """,
+                tuple(params) if params else None,
+            )
+        except Exception:
+            return None, None, []
     needle = _norm_theme(name)
     scored: list[dict[str, Any]] = []
     for r in rows:
@@ -237,16 +337,16 @@ def queue_list(*, status: str = "open", kind: str = "all", limit: int = 200) -> 
     params: list[Any] = []
 
     if status == "open":
-        clauses.append("status = N'pending'")
+        clauses.append("c.status = N'pending'")
     elif status == "resolved":
-        clauses.append("status <> N'pending'")
+        clauses.append("c.status <> N'pending'")
     elif status != "all":
         raise HTTPException(status_code=400, detail="status must be open|resolved|all")
 
     if kind and kind != "all":
         if kind not in ("near_miss", "new_candidate", "software_missing"):
             raise HTTPException(status_code=400, detail="invalid kind")
-        clauses.append("kind = %s")
+        clauses.append("c.kind = %s")
         params.append(kind)
 
     where = " AND ".join(clauses)
@@ -254,19 +354,22 @@ def queue_list(*, status: str = "open", kind: str = "all", limit: int = 200) -> 
         rows = _query(
             f"""
             SELECT TOP ({limit})
-                id, fingerprint, kind, status, vendor_id,
-                theme_hint, theme_hint_normalized, proposed_theme_name,
-                near_miss_theme_id, near_miss_score, near_miss_json,
-                media_hint, os_hint, cabinet_hint, theme_id,
-                chosen_theme_id, chosen_software_id,
-                ims_id, project_catalog_id, source_path, source_kind,
-                unverified_theme_id, serials_json, note,
-                created_at, created_by, resolved_at, resolved_by
-            FROM projects.catalog_resolve_candidate
+                c.id, c.fingerprint, c.kind, c.status, c.vendor_id,
+                v.vendor_name,
+                c.theme_hint, c.theme_hint_normalized, c.proposed_theme_name,
+                c.near_miss_theme_id, c.near_miss_score, c.near_miss_json,
+                c.media_hint, c.os_hint, c.cabinet_hint, cab.cabinet_name,
+                c.theme_id, c.chosen_theme_id, c.chosen_software_id,
+                c.ims_id, c.project_catalog_id, c.source_path, c.source_kind,
+                c.unverified_theme_id, c.serials_json, c.note,
+                c.created_at, c.created_by, c.resolved_at, c.resolved_by
+            FROM projects.catalog_resolve_candidate c
+            LEFT JOIN vendors.vendors v ON v.reference_key = c.vendor_id
+            LEFT JOIN vendors.cabinets cab ON cab.reference_key = c.cabinet_hint
             WHERE {where}
             ORDER BY
-                CASE WHEN status = N'pending' THEN 0 ELSE 1 END,
-                id DESC
+                CASE WHEN c.status = N'pending' THEN 0 ELSE 1 END,
+                c.id DESC
             """,
             tuple(params) if params else None,
         )
@@ -283,7 +386,27 @@ def queue_list(*, status: str = "open", kind: str = "all", limit: int = 200) -> 
             detail=f"catalog_resolve_candidate unavailable: {exc}",
         ) from exc
 
-    flags = [_row_to_flag(r) for r in rows]
+    vendor_ids: list[str] = []
+    theme_ids: list[str] = []
+    for r in rows:
+        if r.get("vendor_id"):
+            vendor_ids.append(str(r["vendor_id"]))
+        if r.get("near_miss_theme_id"):
+            theme_ids.append(str(r["near_miss_theme_id"]))
+        near = _parse_json_field(r.get("near_miss_json"))
+        if isinstance(near, list):
+            for m in near:
+                if isinstance(m, dict):
+                    if m.get("vendor_id"):
+                        vendor_ids.append(str(m["vendor_id"]))
+                    if m.get("theme_id"):
+                        theme_ids.append(str(m["theme_id"]))
+    vendor_names = _vendor_name_map(vendor_ids)
+    theme_labels = _theme_label_map(theme_ids)
+    flags = [
+        _row_to_flag(r, vendor_names=vendor_names, theme_labels=theme_labels)
+        for r in rows
+    ]
     return {
         "open_count": int((open_rows[0]["n"] if open_rows else 0) or 0),
         "count": len(flags),
@@ -477,20 +600,37 @@ def sync_queue(*, user: dict[str, Any] | None) -> dict[str, Any]:
         # Best-effort vendor from cabinet (API login may lack vendors.cabinets SELECT)
         vendor_id = None
         cab = r.get("cabinet_id")
+        cabinet_name = None
         if cab:
             try:
                 vrows = _query(
                     """
-                    SELECT TOP 1 vendor_id
-                    FROM vendors.cabinets
-                    WHERE reference_key = %s
+                    SELECT TOP 1 c.vendor_id, c.cabinet_name, v.vendor_name
+                    FROM vendors.cabinets c
+                    LEFT JOIN vendors.vendors v ON v.reference_key = c.vendor_id
+                    WHERE c.reference_key = %s
                     """,
                     (str(cab),),
                 )
                 if vrows:
                     vendor_id = vrows[0].get("vendor_id")
+                    cabinet_name = vrows[0].get("cabinet_name")
+                    vendor_label = vrows[0].get("vendor_name") or vendor_id
+                else:
+                    vendor_label = None
             except Exception:
                 vendor_id = None
+                vendor_label = None
+        else:
+            vendor_label = None
+        note_bits = [
+            f"Workbench temp {r.get('reference_key')}",
+            f"{int(r.get('unit_count') or 0)} unit(s)",
+        ]
+        if vendor_label:
+            note_bits.append(str(vendor_label))
+        if cabinet_name:
+            note_bits.append(str(cabinet_name))
         result = _upsert_candidate(
             fingerprint=fp,
             kind="new_candidate",
@@ -501,10 +641,7 @@ def sync_queue(*, user: dict[str, Any] | None) -> dict[str, Any]:
             unverified_theme_id=uv,
             source_path=str(r.get("proposal_ref") or r.get("reference_key") or ""),
             cabinet_hint=str(cab) if cab else None,
-            note=(
-                f"Workbench temp {r.get('reference_key')} · "
-                f"{int(r.get('unit_count') or 0)} unit(s)"
-            ),
+            note=" · ".join(note_bits),
         )
         if result == "inserted":
             inserted += 1
@@ -680,25 +817,63 @@ def edit_candidate(
     refreshed = _query(
         """
         SELECT TOP 1
-            id, fingerprint, kind, status, vendor_id,
-            theme_hint, theme_hint_normalized, proposed_theme_name,
-            near_miss_theme_id, near_miss_score, near_miss_json,
-            media_hint, os_hint, cabinet_hint, theme_id,
-            chosen_theme_id, chosen_software_id,
-            ims_id, project_catalog_id, source_path, source_kind,
-            unverified_theme_id, serials_json, note,
-            created_at, created_by, resolved_at, resolved_by
-        FROM projects.catalog_resolve_candidate
-        WHERE id = %s
+            c.id, c.fingerprint, c.kind, c.status, c.vendor_id, v.vendor_name,
+            c.theme_hint, c.theme_hint_normalized, c.proposed_theme_name,
+            c.near_miss_theme_id, c.near_miss_score, c.near_miss_json,
+            c.media_hint, c.os_hint, c.cabinet_hint, cab.cabinet_name, c.theme_id,
+            c.chosen_theme_id, c.chosen_software_id,
+            c.ims_id, c.project_catalog_id, c.source_path, c.source_kind,
+            c.unverified_theme_id, c.serials_json, c.note,
+            c.created_at, c.created_by, c.resolved_at, c.resolved_by
+        FROM projects.catalog_resolve_candidate c
+        LEFT JOIN vendors.vendors v ON v.reference_key = c.vendor_id
+        LEFT JOIN vendors.cabinets cab ON cab.reference_key = c.cabinet_hint
+        WHERE c.id = %s
         """,
         (cid,),
     )
+    flag = None
+    if refreshed:
+        r0 = refreshed[0]
+        vids = [str(r0["vendor_id"])] if r0.get("vendor_id") else []
+        tids = [str(r0["near_miss_theme_id"])] if r0.get("near_miss_theme_id") else []
+        flag = _row_to_flag(
+            r0,
+            vendor_names=_vendor_name_map(vids),
+            theme_labels=_theme_label_map(tids),
+        )
     return {
         "ok": True,
         "action": "edit",
         "status": "pending",
-        "flag": _row_to_flag(refreshed[0]) if refreshed else None,
+        "flag": flag,
         "resolved_by": actor,
+    }
+
+
+def list_vendors() -> dict[str, Any]:
+    """Human-readable manufacturer list for promote/link UI."""
+    try:
+        rows = _query(
+            """
+            SELECT reference_key AS vendor_id, vendor_name
+            FROM vendors.vendors
+            WHERE vendor_name IS NOT NULL
+              AND LTRIM(RTRIM(vendor_name)) <> N''
+            ORDER BY vendor_name
+            """
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"vendors unavailable: {exc}") from exc
+    return {
+        "count": len(rows),
+        "vendors": [
+            {
+                "vendor_id": str(r["vendor_id"]),
+                "vendor_name": str(r.get("vendor_name") or r["vendor_id"]),
+            }
+            for r in rows
+        ],
     }
 
 

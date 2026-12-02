@@ -30,6 +30,15 @@ def theme_software_summary(
     return q.queue_summary()
 
 
+@router.get("/vendors")
+def theme_software_vendors(
+    user: Annotated[dict[str, Any] | None, Depends(require_demo_user)] = None,
+):
+    """Manufacturer dropdown — names first, ids only as values."""
+    q.assert_read(user)
+    return q.list_vendors()
+
+
 @router.get("/queue")
 def theme_software_queue(
     status: str = Query("open"),
