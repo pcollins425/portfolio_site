@@ -8,6 +8,7 @@ Read-only v1 (2026-07-09 plan):
   - GET /api/projects/catalog           — catalog headers (search + paging)
   - GET /api/projects/catalog/{ref}     — header + per-action line summary
   - GET /api/projects/catalog/{ref}/printout — projects.project_printout rows
+  - GET /api/projects/catalog/{ref}/fsr-days — filled projects.fsr_day (+ notes)
 """
 
 from __future__ import annotations
@@ -1103,3 +1104,118 @@ def catalog_printout(
         "rows": out_rows,
         "total": len(out_rows),
     }
+
+
+def _fsr_day_is_filled(row: dict[str, Any]) -> bool:
+    """Day tab visible when complete, submitted, or notes non-blank."""
+    if row.get("is_complete") in (1, True, "1", b"\x01"):
+        return True
+    if row.get("submitted_at"):
+        return True
+    notes = row.get("notes")
+    if notes is not None and str(notes).strip():
+        return True
+    return False
+
+
+@router.get("/catalog/{reference_key}/fsr-days")
+def catalog_fsr_days(
+    reference_key: str,
+    user: Annotated[dict[str, Any] | None, Depends(require_demo_user)] = None,
+):
+    """Filled-out FSR days for a catalog project (printout sheet tabs).
+
+    Source: ``projects.fsr_day`` + linked ``projects.fsr_note``. Empty shells
+    (incomplete, no notes, no submit) are omitted.
+    """
+    _assert_catalog(user)
+
+    key = reference_key.strip()
+    if not key:
+        raise HTTPException(status_code=400, detail="reference_key is required")
+    org.assert_performance_read(user)
+    _reject_hidden_catalog(user, key)
+
+    try:
+        cat_rows = _query(
+            """
+            SELECT ims_id
+            FROM projects.project_catalog
+            WHERE reference_key = %s
+            """,
+            (key,),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"database error: {exc}") from exc
+
+    if not cat_rows:
+        raise HTTPException(status_code=404, detail=f"project not found: {key!r}")
+
+    ims_id = _json_value(cat_rows[0].get("ims_id"))
+    if not ims_id:
+        return {"reference_key": key, "ims_id": None, "days": []}
+
+    try:
+        day_rows = _query(
+            """
+            SELECT
+                fsr_day_id, day_number, work_date, is_complete,
+                notes, submitted_at, submitted_by
+            FROM projects.fsr_day
+            WHERE ims_id = %s
+            ORDER BY day_number
+            """,
+            (ims_id,),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"database error: {exc}") from exc
+
+    filled = [r for r in day_rows if _fsr_day_is_filled(r)]
+    day_ids = [str(r.get("fsr_day_id")) for r in filled if r.get("fsr_day_id")]
+
+    notes_by_day: dict[str, list[dict[str, Any]]] = {d: [] for d in day_ids}
+    if day_ids:
+        placeholders = ",".join(["%s"] * len(day_ids))
+        try:
+            note_rows = _query(
+                f"""
+                SELECT note_id, fsr_day_id, note_type, body, created_by, created_at
+                FROM projects.fsr_note
+                WHERE fsr_day_id IN ({placeholders})
+                ORDER BY created_at
+                """,
+                tuple(day_ids),
+            )
+        except Exception:
+            note_rows = []
+        for nr in note_rows:
+            did = str(nr.get("fsr_day_id") or "")
+            if did in notes_by_day:
+                notes_by_day[did].append(
+                    {
+                        "note_id": _json_value(nr.get("note_id")),
+                        "note_type": _json_value(nr.get("note_type")),
+                        "body": _json_value(nr.get("body")),
+                        "created_by": _json_value(nr.get("created_by")),
+                        "created_at": _json_value(nr.get("created_at")),
+                    }
+                )
+
+    days_out: list[dict[str, Any]] = []
+    for r in filled:
+        did = str(r.get("fsr_day_id") or "")
+        complete = r.get("is_complete") in (1, True, "1", b"\x01")
+        days_out.append(
+            {
+                "fsr_day_id": did or None,
+                "day_number": int(r.get("day_number") or 0),
+                "work_date": _date_only(r.get("work_date")),
+                "is_complete": bool(complete),
+                "notes": _json_value(r.get("notes")),
+                "submitted_at": _json_value(r.get("submitted_at")),
+                "submitted_by": _json_value(r.get("submitted_by")),
+                "notes_extra": notes_by_day.get(did, []),
+            }
+        )
+
+    return {"reference_key": key, "ims_id": ims_id, "days": days_out}

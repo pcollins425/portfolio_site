@@ -4857,10 +4857,141 @@ body.dgs-projects-v2 .dgs-prj-ims-split .dgs-v2-list-panel {
   color: var(--dgs-v2-text-muted);
 }
 
+/* Workbook-style sheet tabs (printout overlay only — not Calendar/IMS/Catalog) */
+.dgs-prj-printout-sheets {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 2px;
+  align-items: flex-end;
+  padding: 0 12px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--dgs-v2-border);
+  background: var(--dgs-v2-card-head);
+  min-height: 36px;
+}
+
+.dgs-prj-printout-sheets[hidden] {
+  display: none;
+}
+
+.dgs-prj-printout-sheet-tab {
+  appearance: none;
+  border: 1px solid var(--dgs-v2-border);
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--dgs-v2-text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding: 8px 14px 7px;
+  margin-bottom: -1px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dgs-prj-printout-sheet-tab:hover {
+  color: var(--dgs-v2-text);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.dgs-prj-printout-sheet-tab[aria-selected="true"] {
+  color: var(--dgs-v2-heading);
+  background: var(--dgs-v2-bg);
+  border-color: var(--dgs-v2-border);
+  border-bottom-color: var(--dgs-v2-bg);
+}
+
 .dgs-prj-printout-scroll {
   flex: 1;
   overflow: auto;
   min-height: 0;
+}
+
+.dgs-prj-printout-day {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  padding: 16px 18px 24px;
+}
+
+.dgs-prj-printout-day[hidden] {
+  display: none;
+}
+
+.dgs-prj-printout-day-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px 18px;
+  margin: 0 0 18px;
+}
+
+.dgs-prj-printout-day-meta div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dgs-prj-printout-day-meta dt {
+  margin: 0;
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--dgs-v2-text-muted);
+  font-weight: 600;
+}
+
+.dgs-prj-printout-day-meta dd {
+  margin: 0;
+  font-size: 14px;
+  color: var(--dgs-v2-text);
+}
+
+.dgs-prj-printout-day-block {
+  margin-top: 16px;
+}
+
+.dgs-prj-printout-day-block h3 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--dgs-v2-text-muted);
+  font-weight: 600;
+}
+
+.dgs-prj-printout-day-notes,
+.dgs-prj-printout-day-extra {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--dgs-v2-border-soft);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--dgs-v2-text);
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.dgs-prj-printout-day-extra + .dgs-prj-printout-day-extra {
+  margin-top: 8px;
+}
+
+.dgs-prj-printout-day-extra-type {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--dgs-v2-text-muted);
+  font-weight: 600;
+}
+
+.dgs-prj-printout-day-empty {
+  margin: 8px 0 0;
+  color: var(--dgs-v2-text-muted);
+  font-size: 13px;
 }
 
 .dgs-prj-printout-table {
@@ -5997,10 +6128,16 @@ body.dgs-projects-v2 .dgs-v2-detail-backdrop {
     border-radius: 8px;
   }
 
-  body.dgs-projects-v2 .dgs-prj-printout-scroll {
+  body.dgs-projects-v2 .dgs-prj-printout-scroll,
+  body.dgs-projects-v2 .dgs-prj-printout-day {
     overflow: auto;
     -webkit-overflow-scrolling: touch;
     padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px) + 52px);
+  }
+
+  body.dgs-projects-v2 .dgs-prj-printout-sheets {
+    padding-left: 10px;
+    padding-right: 10px;
   }
 
   body.dgs-projects-v2 .dgs-prj-printout-list:not([hidden]) {

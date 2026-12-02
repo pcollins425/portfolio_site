@@ -179,10 +179,12 @@
           </div>
           <button type="button" id="printout-close" class="icon-btn" aria-label="Close printout">×</button>
         </div>
-        <div class="dgs-prj-printout-scroll">
+        <div class="dgs-prj-printout-sheets" id="printout-sheets" role="tablist" aria-label="Printout sheets" hidden></div>
+        <div class="dgs-prj-printout-scroll" id="printout-pane" role="tabpanel" data-sheet="printout">
           <table class="dgs-prj-printout-table" id="printout-table"></table>
           <div class="dgs-prj-printout-list" id="printout-list" hidden></div>
         </div>
+        <div class="dgs-prj-printout-day" id="printout-day-pane" role="tabpanel" data-sheet="fsr-day" hidden></div>
         <div class="dgs-prj-printout-line-backdrop" id="printout-line-backdrop" hidden></div>
         <aside class="dgs-prj-printout-line-sheet" id="printout-line-sheet" hidden aria-hidden="true">
           <div class="dgs-prj-printout-line-bar">

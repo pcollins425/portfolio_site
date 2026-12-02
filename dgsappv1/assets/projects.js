@@ -42,6 +42,9 @@
     printoutCache: {},
     printoutCols: [],
     printoutRows: [],
+    fsrDaysCache: {},
+    fsrDays: [],
+    printoutSheet: "printout",
     phoneDetailOpen: false,
   };
 
@@ -59,6 +62,7 @@
     "cat-hero-state", "cat-hero-title", "cat-hero-meta",
     "cat-detail-body", "cat-detail-empty", "cat-detail-content", "cat-fields", "cat-notation-wrap", "cat-notation", "cat-actions",
     "cat-open-printout", "printout-overlay", "printout-title", "printout-meta", "printout-close",
+    "printout-sheets", "printout-pane", "printout-day-pane",
     "printout-table", "printout-list", "printout-line-backdrop", "printout-line-sheet",
     "printout-line-title", "printout-line-body", "printout-line-close",
   ];
@@ -927,6 +931,132 @@
     }
   }
 
+  function formatFsrDayTabLabel(day) {
+    const n = day.day_number || "?";
+    const wd = (day.work_date || "").trim();
+    if (!wd) return `Day ${n}`;
+    // work_date is YYYY-MM-DD → short M/D
+    const parts = wd.split("-");
+    if (parts.length === 3) {
+      const m = Number(parts[1]);
+      const d = Number(parts[2]);
+      if (m && d) return `Day ${n} · ${m}/${d}`;
+    }
+    return `Day ${n} · ${wd}`;
+  }
+
+  function renderPrintoutSheets() {
+    const strip = els["printout-sheets"];
+    if (!strip) return;
+    const days = state.fsrDays || [];
+    if (!days.length) {
+      strip.hidden = true;
+      strip.innerHTML = "";
+      return;
+    }
+    strip.hidden = false;
+    const sheet = state.printoutSheet || "printout";
+    const tabs = [
+      {
+        id: "printout",
+        label: "Printout",
+        selected: sheet === "printout",
+      },
+      ...days.map((day) => ({
+        id: `day-${day.day_number}`,
+        label: formatFsrDayTabLabel(day),
+        selected: sheet === `day-${day.day_number}`,
+        dayNumber: day.day_number,
+      })),
+    ];
+    strip.innerHTML = tabs
+      .map(
+        (t) => `
+      <button type="button"
+        class="dgs-prj-printout-sheet-tab"
+        role="tab"
+        id="printout-sheet-${esc(t.id)}"
+        data-sheet="${esc(t.id)}"
+        aria-selected="${t.selected ? "true" : "false"}"
+        ${t.dayNumber != null ? `data-day-number="${t.dayNumber}"` : ""}>
+        ${esc(t.label)}
+      </button>`
+      )
+      .join("");
+  }
+
+  function renderFsrDayPane(day) {
+    const pane = els["printout-day-pane"];
+    if (!pane) return;
+    if (!day) {
+      pane.innerHTML = `<p class="dgs-prj-printout-day-empty">No FSR day selected.</p>`;
+      return;
+    }
+    const complete = day.is_complete ? "Complete" : "Incomplete";
+    const workDate = printoutVal(day.work_date) || "—";
+    const submittedAt = printoutVal(day.submitted_at) || "";
+    const submittedBy = printoutVal(day.submitted_by) || "";
+    const submitted =
+      submittedAt || submittedBy
+        ? [submittedAt, submittedBy].filter(Boolean).join(" · ")
+        : "—";
+    const notes = printoutVal(day.notes);
+    const extras = Array.isArray(day.notes_extra) ? day.notes_extra : [];
+    const extrasHtml = extras.length
+      ? extras
+          .map((n) => {
+            const typ = printoutVal(n.note_type) || "general";
+            const body = printoutVal(n.body) || "";
+            return `<div class="dgs-prj-printout-day-extra"><span class="dgs-prj-printout-day-extra-type">${esc(typ)}</span>${esc(body)}</div>`;
+          })
+          .join("")
+      : `<p class="dgs-prj-printout-day-empty">No extra notes.</p>`;
+
+    pane.innerHTML = `
+      <dl class="dgs-prj-printout-day-meta">
+        <div><dt>Day</dt><dd>${esc(String(day.day_number || "—"))}</dd></div>
+        <div><dt>Work date</dt><dd>${esc(workDate)}</dd></div>
+        <div><dt>Status</dt><dd>${esc(complete)}</dd></div>
+        <div><dt>Submitted</dt><dd>${esc(submitted)}</dd></div>
+      </dl>
+      <div class="dgs-prj-printout-day-block">
+        <h3>Day notes</h3>
+        ${
+          notes
+            ? `<pre class="dgs-prj-printout-day-notes">${esc(notes)}</pre>`
+            : `<p class="dgs-prj-printout-day-empty">No day notes.</p>`
+        }
+      </div>
+      <div class="dgs-prj-printout-day-block">
+        <h3>Related notes</h3>
+        ${extrasHtml}
+      </div>`;
+  }
+
+  function setPrintoutSheet(sheetId) {
+    const next = sheetId || "printout";
+    state.printoutSheet = next;
+    const isPrintout = next === "printout";
+    if (els["printout-pane"]) els["printout-pane"].hidden = !isPrintout;
+    if (els["printout-day-pane"]) els["printout-day-pane"].hidden = isPrintout;
+    if (!isPrintout) {
+      closePrintoutLine();
+      const dayNum = Number(String(next).replace(/^day-/, ""));
+      const day = (state.fsrDays || []).find((d) => Number(d.day_number) === dayNum);
+      renderFsrDayPane(day || null);
+      if (els["printout-meta"]) {
+        els["printout-meta"].textContent = day
+          ? `FSR Day ${day.day_number}${day.work_date ? ` · ${day.work_date}` : ""} · projects.fsr_day`
+          : "FSR day · projects.fsr_day";
+      }
+    } else if (els["printout-meta"] && state.printoutRows) {
+      const n = state.printoutRows.length;
+      els["printout-meta"].textContent = `${n} line${n === 1 ? "" : "s"} · projects.project_printout`;
+      applyPrintoutMode();
+    }
+    renderPrintoutSheets();
+  }
+
   async function openPrintout() {
     const d = state.catDetail;
     if (!d) return;
@@ -936,24 +1066,48 @@
     els["printout-meta"].textContent = "Loading printout…";
     els["printout-table"].innerHTML = "";
     els["printout-list"].innerHTML = "";
+    if (els["printout-day-pane"]) {
+      els["printout-day-pane"].innerHTML = "";
+      els["printout-day-pane"].hidden = true;
+    }
+    if (els["printout-pane"]) els["printout-pane"].hidden = false;
+    if (els["printout-sheets"]) {
+      els["printout-sheets"].hidden = true;
+      els["printout-sheets"].innerHTML = "";
+    }
+    state.printoutSheet = "printout";
+    state.fsrDays = [];
     els["printout-overlay"].hidden = false;
     document.body.classList.add("projects-printout-open");
     closePrintoutLine();
     applyPrintoutMode();
 
     try {
-      let data = state.printoutCache[key];
-      if (!data) {
-        data = await fetchJson(`/api/projects/catalog/${encodeURIComponent(key)}/printout`);
-        state.printoutCache[key] = data;
-      }
+      const printoutPromise = state.printoutCache[key]
+        ? Promise.resolve(state.printoutCache[key])
+        : fetchJson(`/api/projects/catalog/${encodeURIComponent(key)}/printout`).then((data) => {
+            state.printoutCache[key] = data;
+            return data;
+          });
+      const daysPromise = state.fsrDaysCache[key]
+        ? Promise.resolve(state.fsrDaysCache[key])
+        : fetchJson(`/api/projects/catalog/${encodeURIComponent(key)}/fsr-days`)
+            .then((data) => {
+              state.fsrDaysCache[key] = data;
+              return data;
+            })
+            .catch(() => ({ days: [] }));
+
+      const [data, daysPayload] = await Promise.all([printoutPromise, daysPromise]);
 
       const cols = activePrintoutCols(data);
       state.printoutCols = cols;
       state.printoutRows = data.rows || [];
+      state.fsrDays = Array.isArray(daysPayload?.days) ? daysPayload.days : [];
       els["printout-meta"].textContent = `${data.total} line${data.total === 1 ? "" : "s"} · projects.project_printout`;
       renderPrintoutTable(cols, state.printoutRows);
       renderPrintoutList(state.printoutRows);
+      setPrintoutSheet("printout");
       applyPrintoutMode();
     } catch (err) {
       els["printout-meta"].textContent = err.message || String(err);
@@ -962,6 +1116,17 @@
 
   function closePrintout() {
     closePrintoutLine();
+    state.printoutSheet = "printout";
+    state.fsrDays = [];
+    if (els["printout-day-pane"]) {
+      els["printout-day-pane"].hidden = true;
+      els["printout-day-pane"].innerHTML = "";
+    }
+    if (els["printout-pane"]) els["printout-pane"].hidden = false;
+    if (els["printout-sheets"]) {
+      els["printout-sheets"].hidden = true;
+      els["printout-sheets"].innerHTML = "";
+    }
     els["printout-overlay"].hidden = true;
     document.body.classList.remove("projects-printout-open");
   }
@@ -1043,6 +1208,11 @@
     });
     els["cat-open-printout"].addEventListener("click", openPrintout);
     els["printout-close"].addEventListener("click", closePrintout);
+    els["printout-sheets"]?.addEventListener("click", (e) => {
+      const tab = e.target.closest(".dgs-prj-printout-sheet-tab[data-sheet]");
+      if (!tab) return;
+      setPrintoutSheet(tab.dataset.sheet);
+    });
     els["printout-line-close"]?.addEventListener("click", closePrintoutLine);
     els["printout-line-backdrop"]?.addEventListener("click", closePrintoutLine);
     els["printout-list"]?.addEventListener("click", (e) => {
