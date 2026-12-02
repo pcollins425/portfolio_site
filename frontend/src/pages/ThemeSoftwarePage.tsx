@@ -105,6 +105,7 @@ export default function ThemeSoftwarePage({
   const [vendorId, setVendorId] = useState("");
   const [saving, setSaving] = useState(false);
   const [saveErr, setSaveErr] = useState<string | null>(null);
+  const [cascadeMsg, setCascadeMsg] = useState<string | null>(null);
   const [ownSummary, setOwnSummary] = useState<ThemeSoftwareSummary | null>(null);
 
   const rail = ownSummary ?? summary;
@@ -207,8 +208,29 @@ export default function ThemeSoftwarePage({
       if (action === "link") {
         body.chosen_theme_id = chosenThemeId || undefined;
       }
-      await postJson("/api/theme-software-queue/queue/resolve", body);
+      const saved = await postJson<{
+        cascade?: {
+          uv_promoted?: number;
+          proposal_units?: number;
+          sibling_queue_closed?: number;
+          open_details_stamped?: number;
+        };
+        chosen_theme_id?: string;
+      }>("/api/theme-software-queue/queue/resolve", body);
       setNote("");
+      const c = saved.cascade;
+      if (c) {
+        const bits = [
+          saved.chosen_theme_id ? `→ ${saved.chosen_theme_id}` : null,
+          c.proposal_units ? `${c.proposal_units} proposal line(s)` : null,
+          c.uv_promoted ? `${c.uv_promoted} temp name(s)` : null,
+          c.sibling_queue_closed ? `${c.sibling_queue_closed} other queue row(s)` : null,
+          c.open_details_stamped ? `${c.open_details_stamped} OPEN detail(s)` : null,
+        ].filter(Boolean);
+        setCascadeMsg(bits.length ? `Cleared together: ${bits.join(" · ")}` : null);
+      } else {
+        setCascadeMsg(null);
+      }
       onResolved();
       refreshSummary();
       reload(statusFilter, kindFilter);
@@ -474,6 +496,11 @@ export default function ThemeSoftwarePage({
                 </label>
 
                 {saveErr ? <p className="text-sm text-rose-300">{saveErr}</p> : null}
+                {cascadeMsg ? (
+                  <p className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-300">
+                    {cascadeMsg}
+                  </p>
+                ) : null}
 
                 <div className="flex flex-wrap gap-2">
                   <button

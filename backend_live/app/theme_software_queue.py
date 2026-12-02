@@ -928,9 +928,10 @@ def _create_theme(*, theme_name: str, vendor_id: str | None, actor: str) -> str:
     return str(created[0]["reference_key"])
 
 
-def _stamp_unverified_promoted(*, uv_id: str | None, theme_id: str, actor: str) -> None:
+def _stamp_unverified_promoted(*, uv_id: str | None, theme_id: str, actor: str) -> int:
+    """Promote one UV and clear every proposal_unit on it. Returns unit count."""
     if not uv_id:
-        return
+        return 0
     _execute(
         """
         UPDATE projects.unverified_theme
@@ -942,6 +943,14 @@ def _stamp_unverified_promoted(*, uv_id: str | None, theme_id: str, actor: str) 
         WHERE uuid = %s
         """,
         (theme_id, actor, uv_id),
+    )
+    before = _query(
+        """
+        SELECT COUNT(*) AS n
+        FROM projects.proposal_unit
+        WHERE unverified_theme_id = %s
+        """,
+        (uv_id,),
     )
     _execute(
         """
@@ -955,6 +964,195 @@ def _stamp_unverified_promoted(*, uv_id: str | None, theme_id: str, actor: str) 
         """,
         (theme_id, actor, uv_id),
     )
+    return int((before[0]["n"] if before else 0) or 0)
+
+
+def _cascade_theme_confirm(
+    *,
+    primary_id: int,
+    theme_id: str,
+    title: str,
+    vendor_id: str | None,
+    uv_id: str | None,
+    status: str,
+    note: str,
+    actor: str,
+    now: datetime,
+) -> dict[str, int]:
+    """One confirm clears matching Workbench temps, sibling queue rows, and OPEN notes.
+
+    Match on normalized title (and catalog theme name). Same manufacturer when known.
+    """
+    catalog_name = title
+    cat = _query(
+        """
+        SELECT theme_name, vendor_id
+        FROM vendors.themes
+        WHERE reference_key = %s
+        """,
+        (theme_id,),
+    )
+    if cat:
+        catalog_name = str(cat[0].get("theme_name") or title)
+        vendor_id = vendor_id or cat[0].get("vendor_id")
+
+    norms = {
+        _norm_theme(title),
+        _norm_theme(catalog_name),
+    }
+    norms.discard("")
+    # UV name_key is alphanumeric-only; same as our norm helper
+    name_keys = set(norms)
+
+    units = _stamp_unverified_promoted(uv_id=uv_id, theme_id=theme_id, actor=actor)
+
+    # Any other still-open UV with the same normalized name
+    uv_promoted = 1 if uv_id else 0
+    if name_keys:
+        placeholders = ", ".join(["%s"] * len(name_keys))
+        other_uv = _query(
+            f"""
+            SELECT uuid
+            FROM projects.unverified_theme
+            WHERE status = N'unverified'
+              AND name_key IN ({placeholders})
+            """,
+            tuple(name_keys),
+        )
+        for r in other_uv:
+            oid = str(r["uuid"])
+            if uv_id and oid == str(uv_id):
+                continue
+            units += _stamp_unverified_promoted(uv_id=oid, theme_id=theme_id, actor=actor)
+            uv_promoted += 1
+
+    # Sibling Validation queue rows (same normalized title / UV)
+    sibling_closed = 0
+    if norms:
+        # Pull pending siblings and filter in Python (norm already stored)
+        siblings = _query(
+            """
+            SELECT id, theme_hint_normalized, proposed_theme_name, theme_hint,
+                   unverified_theme_id, vendor_id
+            FROM projects.catalog_resolve_candidate
+            WHERE status = N'pending'
+              AND id <> %s
+            """,
+            (primary_id,),
+        )
+        for s in siblings:
+            snorm = (
+                str(s.get("theme_hint_normalized") or "").strip()
+                or _norm_theme(str(s.get("proposed_theme_name") or s.get("theme_hint") or ""))
+            )
+            if snorm not in norms:
+                continue
+            svid = (s.get("vendor_id") or "").strip()
+            if vendor_id and svid and svid != vendor_id:
+                # Different OEM — leave alone
+                continue
+            cascade_note = (
+                f"{note} · cascaded from #{primary_id} → {theme_id}"
+            )
+            _execute(
+                """
+                UPDATE projects.catalog_resolve_candidate
+                SET
+                    status = %s,
+                    note = %s,
+                    vendor_id = COALESCE(%s, vendor_id),
+                    proposed_theme_name = COALESCE(%s, proposed_theme_name),
+                    chosen_theme_id = %s,
+                    theme_id = %s,
+                    resolved_at = %s,
+                    resolved_by = %s,
+                    update_date = %s,
+                    update_by = %s
+                WHERE id = %s AND status = N'pending'
+                """,
+                (
+                    status,
+                    cascade_note[:2000],
+                    vendor_id,
+                    catalog_name,
+                    theme_id,
+                    theme_id,
+                    now,
+                    actor,
+                    now,
+                    actor,
+                    int(s["id"]),
+                ),
+            )
+            sibling_closed += 1
+            if s.get("unverified_theme_id"):
+                units += _stamp_unverified_promoted(
+                    uv_id=str(s["unverified_theme_id"]),
+                    theme_id=theme_id,
+                    actor=actor,
+                )
+
+    # OPEN project_details with theme= holding the same title
+    open_stamped = 0
+    try:
+        open_rows = _query(
+            """
+            SELECT reference_key, note
+            FROM projects.project_details
+            WHERE status = N'OPEN'
+              AND note LIKE N'%theme=%'
+            """
+        )
+    except Exception:
+        open_rows = []
+    for pd in open_rows:
+        note_pd = str(pd.get("note") or "")
+        m = re.search(r"theme=([^;|]*)", note_pd, flags=re.I)
+        if not m:
+            continue
+        if _norm_theme(m.group(1)) not in norms:
+            continue
+        detail_ref = str(pd["reference_key"])
+        # Canonicalize theme= text + stamp theme_id so printout/later steps see it
+        new_note = re.sub(
+            r"theme=[^;|]*",
+            f"theme={catalog_name}",
+            note_pd,
+            count=1,
+            flags=re.I,
+        )
+        if re.search(r"theme_id=", new_note, flags=re.I):
+            new_note = re.sub(
+                r"theme_id=[^;|]*",
+                f"theme_id={theme_id}",
+                new_note,
+                count=1,
+                flags=re.I,
+            )
+        else:
+            new_note = f"{new_note.rstrip(' ;')}; theme_id={theme_id}"
+        try:
+            _execute(
+                """
+                UPDATE projects.project_details
+                SET
+                    note = %s,
+                    update_date = SYSUTCDATETIME(),
+                    update_by = %s
+                WHERE reference_key = %s AND status = N'OPEN'
+                """,
+                (new_note[:2000], actor, detail_ref),
+            )
+            open_stamped += 1
+        except Exception:
+            continue
+
+    return {
+        "uv_promoted": uv_promoted,
+        "proposal_units": units,
+        "sibling_queue_closed": sibling_closed,
+        "open_details_stamped": open_stamped,
+    }
 
 
 def resolve_candidate(
@@ -1039,11 +1237,23 @@ def resolve_candidate(
         if not theme_id:
             theme_id = (row.get("near_miss_theme_id") or row.get("chosen_theme_id") or "").strip() or None
 
+    cascade: dict[str, int] = {
+        "uv_promoted": 0,
+        "proposal_units": 0,
+        "sibling_queue_closed": 0,
+        "open_details_stamped": 0,
+    }
     if theme_id and action in ("link", "alias", "promote", "create"):
-        _stamp_unverified_promoted(
-            uv_id=str(row["unverified_theme_id"]) if row.get("unverified_theme_id") else None,
+        cascade = _cascade_theme_confirm(
+            primary_id=cid,
             theme_id=theme_id,
+            title=title or "",
+            vendor_id=vid,
+            uv_id=str(row["unverified_theme_id"]) if row.get("unverified_theme_id") else None,
+            status=new_status,
+            note=note_clean,
             actor=actor,
+            now=now,
         )
 
     # Never invent software here
@@ -1091,6 +1301,7 @@ def resolve_candidate(
         "apply_catalog": True,
         "theme_first": True,
         "software_invent": False,
+        "cascade": cascade,
         "resolved_by": actor,
         "resolved_at": now.isoformat() + "Z",
     }
