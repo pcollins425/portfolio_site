@@ -219,58 +219,114 @@ def _row_to_flag(
     }
 
 
-def _score_near_misses(
-    theme_name: str,
-    vendor_id: str | None,
-    *,
-    limit: int = 8,
-) -> tuple[str | None, float | None, list[dict[str, Any]]]:
-    name = (theme_name or "").strip()
-    if not name:
-        return None, None, []
-    params: list[Any] = []
-    vendor_clause = ""
-    if vendor_id:
-        vendor_clause = "AND t.vendor_id = %s"
-        params.append(vendor_id)
-    try:
-        rows = _query(
-            f"""
-            SELECT TOP (80)
+def _theme_select_sql(*, with_vendor_name: bool) -> str:
+    if with_vendor_name:
+        return """
+            SELECT
                 t.reference_key AS theme_id,
                 t.theme_name,
                 t.vendor_id,
                 v.vendor_name
             FROM vendors.themes t
             LEFT JOIN vendors.vendors v ON v.reference_key = t.vendor_id
-            WHERE (t.delete_request IS NULL OR LTRIM(RTRIM(t.delete_request)) = N'')
-              AND t.reference_key <> N'{_TBD_THEME}'
-              {vendor_clause}
-            ORDER BY t.theme_name
-            """,
-            tuple(params) if params else None,
-        )
+        """
+    return """
+        SELECT
+            t.reference_key AS theme_id,
+            t.theme_name,
+            t.vendor_id,
+            CAST(NULL AS nvarchar(200)) AS vendor_name
+        FROM vendors.themes t
+    """
+
+
+def _fetch_theme_rows(sql: str, params: tuple[Any, ...] | None = None) -> list[dict[str, Any]]:
+    try:
+        return _query(sql, params)
     except Exception:
-        # Fallback without vendors join if login lacks SELECT
-        try:
-            rows = _query(
-                f"""
-                SELECT TOP (80)
-                    t.reference_key AS theme_id,
-                    t.theme_name,
-                    t.vendor_id,
-                    CAST(NULL AS nvarchar(200)) AS vendor_name
-                FROM vendors.themes t
-                WHERE (t.delete_request IS NULL OR LTRIM(RTRIM(t.delete_request)) = N'')
-                  AND t.reference_key <> N'{_TBD_THEME}'
-                  {vendor_clause}
-                ORDER BY t.theme_name
-                """,
-                tuple(params) if params else None,
-            )
-        except Exception:
-            return None, None, []
+        return []
+
+
+def _score_near_misses(
+    theme_name: str,
+    vendor_id: str | None,
+    *,
+    limit: int = 8,
+) -> tuple[str | None, float | None, list[dict[str, Any]]]:
+    """Rank catalog themes. Exact / normalized hits first — never TOP-N alphabetical only."""
+    name = (theme_name or "").strip()
+    if not name:
+        return None, None, []
     needle = _norm_theme(name)
+    if not needle:
+        return None, None, []
+
+    vendor_clause = "AND t.vendor_id = %s" if vendor_id else ""
+    active = f"""
+        (t.delete_request IS NULL OR LTRIM(RTRIM(t.delete_request)) = N'')
+        AND t.reference_key <> N'{_TBD_THEME}'
+    """
+
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def _add(batch: list[dict[str, Any]]) -> None:
+        for r in batch:
+            tid = str(r.get("theme_id") or "")
+            if not tid or tid in seen:
+                continue
+            seen.add(tid)
+            rows.append(r)
+
+    # 1) Exact display-name match (case/trim insensitive)
+    for with_vname in (True, False):
+        params: list[Any] = [name]
+        if vendor_id:
+            params.append(vendor_id)
+        sql = f"""
+            {_theme_select_sql(with_vendor_name=with_vname)}
+            WHERE {active}
+              AND LOWER(LTRIM(RTRIM(t.theme_name))) = LOWER(LTRIM(RTRIM(%s)))
+              {vendor_clause}
+        """
+        batch = _fetch_theme_rows(sql, tuple(params))
+        if batch or with_vname is False:
+            _add(batch)
+            break
+
+    # 2) Token AND search (significant words) — catches punctuation / spacing variants
+    tokens = [t for t in re.findall(r"[a-z0-9]{4,}", name.lower())]
+    tokens = tokens[:4]
+    if tokens:
+        likes = " AND ".join(["t.theme_name LIKE %s"] * len(tokens))
+        like_params: list[Any] = [f"%{tok}%" for tok in tokens]
+        if vendor_id:
+            like_params.append(vendor_id)
+        for with_vname in (True, False):
+            sql = f"""
+                {_theme_select_sql(with_vendor_name=with_vname)}
+                WHERE {active}
+                  AND {likes}
+                  {vendor_clause}
+            """
+            batch = _fetch_theme_rows(sql, tuple(like_params))
+            if batch or with_vname is False:
+                _add(batch)
+                break
+
+    # 3) Vendor-scoped pool when we know the OEM (fuzzy leftovers)
+    if vendor_id:
+        for with_vname in (True, False):
+            sql = f"""
+                {_theme_select_sql(with_vendor_name=with_vname)}
+                WHERE {active}
+                  AND t.vendor_id = %s
+            """
+            batch = _fetch_theme_rows(sql, (vendor_id,))
+            if batch or with_vname is False:
+                _add(batch)
+                break
+
     scored: list[dict[str, Any]] = []
     for r in rows:
         cand = str(r.get("theme_name") or "")
@@ -447,6 +503,15 @@ def _upsert_candidate(
         return "skipped"
     norm = _norm_theme(name)
     near_id, near_score, near_list = _score_near_misses(name, vendor_id)
+    # Exact catalog hit can supply manufacturer when Workbench left no cabinet/vendor
+    if (
+        not vendor_id
+        and near_list
+        and near_score is not None
+        and near_score >= 0.99
+        and near_list[0].get("vendor_id")
+    ):
+        vendor_id = str(near_list[0]["vendor_id"])
     if near_score is not None and near_score >= 0.92 and kind != "software_missing":
         kind = "near_miss"
     elif kind != "software_missing":
@@ -597,10 +662,12 @@ def sync_queue(*, user: dict[str, Any] | None) -> dict[str, Any]:
         name = str(r.get("display_name") or "").strip()
         uv = str(r["uuid"])
         fp = _fingerprint("workbench_temp", uv, _norm_theme(name))
-        # Best-effort vendor from cabinet (API login may lack vendors.cabinets SELECT)
+        # Best-effort vendor from cabinet on linked units; orphan UV (0 units)
+        # still gets manufacturer from an exact catalog title hit in upsert.
         vendor_id = None
         cab = r.get("cabinet_id")
         cabinet_name = None
+        vendor_label = None
         if cab:
             try:
                 vrows = _query(
@@ -616,13 +683,32 @@ def sync_queue(*, user: dict[str, Any] | None) -> dict[str, Any]:
                     vendor_id = vrows[0].get("vendor_id")
                     cabinet_name = vrows[0].get("cabinet_name")
                     vendor_label = vrows[0].get("vendor_name") or vendor_id
-                else:
-                    vendor_label = None
             except Exception:
                 vendor_id = None
                 vendor_label = None
-        else:
-            vendor_label = None
+        if not cab:
+            # Units may already be on the real TH-* while UV remains unverified
+            try:
+                prior = _query(
+                    """
+                    SELECT TOP 1 c.reference_key AS cabinet_id, c.cabinet_name,
+                           c.vendor_id, v.vendor_name
+                    FROM projects.proposal_unit u
+                    INNER JOIN vendors.themes t ON t.reference_key = u.proposed_theme_id
+                    INNER JOIN vendors.cabinets c ON c.reference_key = u.cabinet_id
+                    LEFT JOIN vendors.vendors v ON v.reference_key = c.vendor_id
+                    WHERE LOWER(LTRIM(RTRIM(t.theme_name))) = LOWER(LTRIM(RTRIM(%s)))
+                      AND u.cabinet_id IS NOT NULL
+                    """,
+                    (name,),
+                )
+                if prior:
+                    cab = prior[0].get("cabinet_id")
+                    vendor_id = prior[0].get("vendor_id")
+                    cabinet_name = prior[0].get("cabinet_name")
+                    vendor_label = prior[0].get("vendor_name") or vendor_id
+            except Exception:
+                pass
         note_bits = [
             f"Workbench temp {r.get('reference_key')}",
             f"{int(r.get('unit_count') or 0)} unit(s)",
