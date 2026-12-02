@@ -31,6 +31,8 @@ type FlagRow = {
   media_hint?: string | null;
   cabinet_hint?: string | null;
   cabinet_name?: string | null;
+  proposed_cabinet_id?: string | null;
+  proposed_cabinet_name?: string | null;
   source_kind?: string | null;
   source_path?: string | null;
   unverified_theme_id?: string | null;
@@ -74,6 +76,17 @@ function sourceLabel(f: FlagRow): string {
 
 function manufacturerLabel(f: FlagRow): string {
   return f.vendor_name || f.near_miss_vendor_name || "Manufacturer TBD";
+}
+
+function proposedCabinetLabel(f: FlagRow): string {
+  return (
+    f.proposed_cabinet_name ||
+    f.cabinet_name ||
+    (f.cabinet_hint && !String(f.cabinet_hint).toUpperCase().startsWith("CAB-")
+      ? String(f.cabinet_hint)
+      : "") ||
+    "—"
+  );
 }
 
 function nearMissLabel(m: NearMiss): string {
@@ -327,6 +340,7 @@ export default function ThemeSoftwarePage({
                 <tr>
                   <th className="px-3 py-2 font-medium">Title</th>
                   <th className="px-3 py-2 font-medium">Manufacturer</th>
+                  <th className="px-3 py-2 font-medium">Cabinet</th>
                   <th className="px-3 py-2 font-medium">Source</th>
                   <th className="px-3 py-2 font-medium">Best match</th>
                 </tr>
@@ -359,6 +373,9 @@ export default function ThemeSoftwarePage({
                         ) : null}
                       </td>
                       <td className="px-3 py-2 text-[#c5cdd9]">{manufacturerLabel(f)}</td>
+                      <td className="px-3 py-2 text-xs text-[#c5cdd9]">
+                        {proposedCabinetLabel(f)}
+                      </td>
                       <td className="px-3 py-2 text-xs text-[#c5cdd9]">{sourceLabel(f)}</td>
                       <td className="px-3 py-2 text-xs text-[#c5cdd9]">
                         {best
@@ -374,7 +391,7 @@ export default function ThemeSoftwarePage({
                 })}
                 {!loading && (data?.flags?.length ?? 0) === 0 ? (
                   <tr>
-                    <td className="px-3 py-6 text-[#9aa3b2]" colSpan={4}>
+                    <td className="px-3 py-6 text-[#9aa3b2]" colSpan={5}>
                       No candidates. Sync Workbench temps or leave OPEN project notes with theme=.
                     </td>
                   </tr>
@@ -393,7 +410,15 @@ export default function ThemeSoftwarePage({
                   </div>
                   <div className={`mt-1 text-sm text-[#c5cdd9]`}>
                     {manufacturerLabel(selected)}
-                    {selected.cabinet_name ? ` · ${selected.cabinet_name}` : ""}
+                  </div>
+                  <div className={`mt-1 text-sm text-[#c5cdd9]`}>
+                    <span className="text-[#9aa3b2]">Proposed cabinet · </span>
+                    {proposedCabinetLabel(selected)}
+                    {selected.proposed_cabinet_id ||
+                    (selected.cabinet_hint &&
+                      String(selected.cabinet_hint).toUpperCase().startsWith("CAB-"))
+                      ? ` (${selected.proposed_cabinet_id || selected.cabinet_hint})`
+                      : ""}
                   </div>
                   <div className={`mt-1 text-xs ${t.code}`}>
                     {sourceLabel(selected)}

@@ -69,11 +69,16 @@ def _catalog() -> str:
 
 
 def _query(sql: str, params=None) -> list[dict]:
-    return mssql.query(sql, params=params, database=_catalog(), load_env=False)
+    # Field profile: theme invent triggers touch logs DB; dashboard_perf_ro cannot.
+    return mssql.query(
+        sql, params=params, database=_catalog(), profile="field", load_env=False
+    )
 
 
 def _execute(sql: str, params=None) -> int:
-    return mssql.execute(sql, params=params, database=_catalog(), load_env=False)
+    return mssql.execute(
+        sql, params=params, database=_catalog(), profile="field", load_env=False
+    )
 
 
 def _actor(user: dict[str, Any] | None) -> str:
@@ -199,7 +204,31 @@ def _row_to_flag(
         "media_hint": row.get("media_hint"),
         "os_hint": row.get("os_hint"),
         "cabinet_hint": row.get("cabinet_hint"),
-        "cabinet_name": row.get("cabinet_name"),
+        # Prefer joined catalog name; fall back if hint was stored as a display name
+        "cabinet_name": (
+            row.get("cabinet_name")
+            or (
+                str(row.get("cabinet_hint") or "").strip()
+                if row.get("cabinet_hint")
+                and not str(row.get("cabinet_hint")).strip().upper().startswith("CAB-")
+                else None
+            )
+        ),
+        "proposed_cabinet_id": (
+            str(row.get("cabinet_hint")).strip()
+            if row.get("cabinet_hint")
+            and str(row.get("cabinet_hint")).strip().upper().startswith("CAB-")
+            else None
+        ),
+        "proposed_cabinet_name": (
+            row.get("cabinet_name")
+            or (
+                str(row.get("cabinet_hint") or "").strip()
+                if row.get("cabinet_hint")
+                and not str(row.get("cabinet_hint")).strip().upper().startswith("CAB-")
+                else None
+            )
+        ),
         "theme_id": row.get("theme_id"),
         "chosen_theme_id": row.get("chosen_theme_id"),
         "chosen_software_id": row.get("chosen_software_id"),
@@ -736,7 +765,8 @@ def sync_queue(*, user: dict[str, Any] | None) -> dict[str, Any]:
         else:
             skipped += 1
 
-    # Planned OPEN lines that stamped theme= into note (Dec worksheet ingest pattern)
+    # Planned OPEN lines: worksheet ingest stamps theme= on child *_notes
+    # (installation_notes / conversion_notes / …), not project_details.notes.
     open_rows: list[dict[str, Any]] = []
     try:
         open_rows = _query(
@@ -744,50 +774,172 @@ def sync_queue(*, user: dict[str, Any] | None) -> dict[str, Any]:
             SELECT
                 pd.reference_key AS detail_ref,
                 pd.project_id,
-                pd.serial_number,
-                pd.action,
-                pd.note,
+                pd.action_type AS action,
+                ast.serial_number,
+                COALESCE(cab.vendor_id, ast.vendor_id) AS line_vendor_id,
+                cab.reference_key AS cabinet_id,
+                cab.cabinet_name,
                 pc.reference_key AS catalog_ref,
                 pc.ims_id,
-                id.software_id AS install_software,
-                cd.software_id AS convert_software
+                CAST(pc.ims_project_number AS nvarchar(50)) AS ims_pn,
+                COALESCE(
+                    id.software_id, cd.software_id, ud.software_id,
+                    rd.software_id, ad.software_id
+                ) AS software_id,
+                COALESCE(
+                    id.installation_notes, cd.conversion_notes, ud.upgrade_notes,
+                    md.move_notes, rd.reconfigure_notes, ad.acquisition_notes,
+                    pd.notes
+                ) AS theme_src
             FROM projects.project_details pd
             INNER JOIN projects.project_catalog pc ON pc.reference_key = pd.project_id
-            LEFT JOIN projects.installation_details id ON id.project_detail_id = pd.reference_key
-            LEFT JOIN projects.conversion_details cd ON cd.project_detail_id = pd.reference_key
+            LEFT JOIN inventory.assets ast ON ast.reference_key = pd.asset_id
+            LEFT JOIN vendors.cabinets cab ON cab.reference_key = ast.cabinet_id
+            LEFT JOIN projects.installation_details id
+              ON id.project_detail_id = pd.reference_key
+            LEFT JOIN projects.conversion_details cd
+              ON cd.project_detail_id = pd.reference_key
+            LEFT JOIN projects.upgrade_details ud
+              ON ud.project_detail_id = pd.reference_key
+            LEFT JOIN projects.move_details md
+              ON md.project_detail_id = pd.reference_key
+            LEFT JOIN projects.reconfigure_details rd
+              ON rd.project_detail_id = pd.reference_key
+            LEFT JOIN projects.acquisition_details ad
+              ON ad.project_detail_id = pd.reference_key
             WHERE pd.status = N'OPEN'
-              AND pd.note LIKE N'%theme=%'
               AND (
-                    (pd.action LIKE N'INSTALL%' AND id.software_id IS NULL)
-                 OR (pd.action LIKE N'CONVERT%' AND cd.software_id IS NULL)
-                 OR (pd.action NOT LIKE N'INSTALL%' AND pd.action NOT LIKE N'CONVERT%')
+                    id.installation_notes LIKE N'%theme=%'
+                 OR cd.conversion_notes LIKE N'%theme=%'
+                 OR ud.upgrade_notes LIKE N'%theme=%'
+                 OR md.move_notes LIKE N'%theme=%'
+                 OR rd.reconfigure_notes LIKE N'%theme=%'
+                 OR ad.acquisition_notes LIKE N'%theme=%'
+                 OR pd.notes LIKE N'%theme=%'
+              )
+              AND (
+                    COALESCE(
+                        id.software_id, cd.software_id, ud.software_id,
+                        rd.software_id, ad.software_id
+                    ) IS NULL
+                 OR LTRIM(RTRIM(COALESCE(
+                        id.software_id, cd.software_id, ud.software_id,
+                        rd.software_id, ad.software_id
+                    ))) = N''
               )
             """
         )
     except Exception:
         open_rows = []
+
+    # One Validation row per distinct theme title (serials / projects rolled up).
+    # Skip MOVE-only — move printout has no software join; exact themes are not a queue job.
+    open_by_theme: dict[str, dict[str, Any]] = {}
     for r in open_rows:
-        note = str(r.get("note") or "")
-        m = re.search(r"theme=([^;|]*)", note, flags=re.I)
+        action = str(r.get("action") or "").strip().upper()
+        if action == "MOVE":
+            continue
+        src = str(r.get("theme_src") or "")
+        m = re.search(r"theme=([^;|]*)", src, flags=re.I)
         if not m:
             continue
-        name = m.group(1).strip()
+        name = " ".join(m.group(1).split())
         if not name or name.lower() in {"tbd", "n/a", "na", ""}:
             continue
+        norm = _norm_theme(name)
+        if not norm:
+            continue
+        bucket = open_by_theme.get(norm)
+        if not bucket:
+            bucket = {
+                "name": name,
+                "serials": [],
+                "details": [],
+                "catalogs": [],
+                "ims_ids": [],
+                "ims_pns": [],
+                "actions": set(),
+                "vendor_votes": {},
+                "cabinet_votes": {},
+                "cabinet_names": {},
+            }
+            open_by_theme[norm] = bucket
+        ser = r.get("serial_number")
+        if ser and str(ser) not in bucket["serials"]:
+            bucket["serials"].append(str(ser))
         detail_ref = str(r.get("detail_ref") or "")
-        fp = _fingerprint("project_open", detail_ref, _norm_theme(name))
+        if detail_ref and detail_ref not in bucket["details"]:
+            bucket["details"].append(detail_ref)
+        cat = str(r.get("catalog_ref") or "")
+        if cat and cat not in bucket["catalogs"]:
+            bucket["catalogs"].append(cat)
+        ims = str(r.get("ims_id") or "")
+        if ims and ims not in bucket["ims_ids"]:
+            bucket["ims_ids"].append(ims)
+        pn = str(r.get("ims_pn") or "").strip()
+        if pn and pn not in bucket["ims_pns"]:
+            bucket["ims_pns"].append(pn)
+        act = str(r.get("action") or "").strip()
+        if act:
+            bucket["actions"].add(act)
+        # Manufacturer from the project line (cabinet OEM, else asset OEM)
+        vid = str(r.get("line_vendor_id") or "").strip()
+        if vid:
+            votes: dict[str, int] = bucket["vendor_votes"]
+            votes[vid] = int(votes.get(vid) or 0) + 1
+        # Proposed cabinet = project asset cabinet (CAB-* id; name via join in queue)
+        cab_id = str(r.get("cabinet_id") or "").strip()
+        cab_name = str(r.get("cabinet_name") or "").strip()
+        if cab_id:
+            cvotes: dict[str, int] = bucket["cabinet_votes"]
+            cvotes[cab_id] = int(cvotes.get(cab_id) or 0) + 1
+            names_map: dict[str, str] = bucket["cabinet_names"]
+            if cab_name and cab_id not in names_map:
+                names_map[cab_id] = cab_name
+
+    for norm, bucket in open_by_theme.items():
+        name = str(bucket["name"])
+        fp = _fingerprint("project_open", norm, "theme")
+        pns = ", ".join(bucket["ims_pns"][:8])
+        if len(bucket["ims_pns"]) > 8:
+            pns += "…"
+        acts = "/".join(sorted(bucket["actions"])) or "OPEN"
+        # Majority vote when lines agree; single OEM when unanimous / dominant
+        vendor_id = None
+        votes = bucket.get("vendor_votes") or {}
+        if votes:
+            vendor_id = max(votes.items(), key=lambda kv: (kv[1], kv[0]))[0]
+        # Store CAB-* in cabinet_hint (same contract as Workbench temps)
+        cabinet_hint = None
+        cvotes = bucket.get("cabinet_votes") or {}
+        if cvotes:
+            cabinet_hint = max(cvotes.items(), key=lambda kv: (kv[1], kv[0]))[0]
+        names_map = bucket.get("cabinet_names") or {}
+        cab_label = names_map.get(cabinet_hint or "") if cabinet_hint else None
+        extra_cabs = [
+            names_map[c] for c in names_map if c != cabinet_hint and names_map[c]
+        ]
+        note = (
+            f"Project {acts} · {len(bucket['details'])} line(s)"
+            + (f" · IMS {pns}" if pns else "")
+        )
+        if cab_label:
+            note = f"{note} · cabinet {cab_label}"
+        if extra_cabs:
+            note = f"{note} (+{len(extra_cabs)} other cab)"
         result = _upsert_candidate(
             fingerprint=fp,
             kind="new_candidate",
-            vendor_id=None,
+            vendor_id=vendor_id,
             theme_name=name,
             source_kind="project_open",
             actor=actor,
-            ims_id=str(r.get("ims_id") or "") or None,
-            project_catalog_id=str(r.get("catalog_ref") or "") or None,
-            source_path=detail_ref,
-            serials=[r.get("serial_number")] if r.get("serial_number") else None,
-            note=f"OPEN {r.get('action')} {detail_ref}",
+            ims_id=bucket["ims_ids"][0] if bucket["ims_ids"] else None,
+            project_catalog_id=bucket["catalogs"][0] if bucket["catalogs"] else None,
+            source_path=";".join(bucket["details"][:40]),
+            serials=bucket["serials"][:80] or None,
+            cabinet_hint=cabinet_hint,
+            note=note[:2000],
         )
         if result == "inserted":
             inserted += 1
@@ -795,7 +947,6 @@ def sync_queue(*, user: dict[str, Any] | None) -> dict[str, Any]:
             updated += 1
         else:
             skipped += 1
-
     summary = queue_summary()
     return {
         "ok": True,
@@ -1178,28 +1329,88 @@ def _cascade_theme_confirm(
                     actor=actor,
                 )
 
-    # OPEN project_details with theme= holding the same title
+    # OPEN child *_notes with theme= (worksheet ingest); stamp theme_id=
     open_stamped = 0
     try:
         open_rows = _query(
             """
-            SELECT reference_key, note
-            FROM projects.project_details
-            WHERE status = N'OPEN'
-              AND note LIKE N'%theme=%'
+            SELECT
+                pd.reference_key AS detail_ref,
+                pd.action_type,
+                COALESCE(
+                    id.installation_notes, cd.conversion_notes, ud.upgrade_notes,
+                    md.move_notes, rd.reconfigure_notes, ad.acquisition_notes,
+                    pd.notes
+                ) AS theme_src
+            FROM projects.project_details pd
+            LEFT JOIN projects.installation_details id
+              ON id.project_detail_id = pd.reference_key
+            LEFT JOIN projects.conversion_details cd
+              ON cd.project_detail_id = pd.reference_key
+            LEFT JOIN projects.upgrade_details ud
+              ON ud.project_detail_id = pd.reference_key
+            LEFT JOIN projects.move_details md
+              ON md.project_detail_id = pd.reference_key
+            LEFT JOIN projects.reconfigure_details rd
+              ON rd.project_detail_id = pd.reference_key
+            LEFT JOIN projects.acquisition_details ad
+              ON ad.project_detail_id = pd.reference_key
+            WHERE pd.status = N'OPEN'
+              AND (
+                    id.installation_notes LIKE N'%theme=%'
+                 OR cd.conversion_notes LIKE N'%theme=%'
+                 OR ud.upgrade_notes LIKE N'%theme=%'
+                 OR md.move_notes LIKE N'%theme=%'
+                 OR rd.reconfigure_notes LIKE N'%theme=%'
+                 OR ad.acquisition_notes LIKE N'%theme=%'
+                 OR pd.notes LIKE N'%theme=%'
+              )
             """
         )
     except Exception:
         open_rows = []
+
+    _CHILD_NOTE_UPDATE = {
+        "INSTALL": (
+            "projects.installation_details",
+            "installation_notes",
+            "project_detail_id",
+        ),
+        "CONVERT": (
+            "projects.conversion_details",
+            "conversion_notes",
+            "project_detail_id",
+        ),
+        "CONVERSION": (
+            "projects.conversion_details",
+            "conversion_notes",
+            "project_detail_id",
+        ),
+        "UPGRADE": (
+            "projects.upgrade_details",
+            "upgrade_notes",
+            "project_detail_id",
+        ),
+        "MOVE": ("projects.move_details", "move_notes", "project_detail_id"),
+        "RECONFIGURE": (
+            "projects.reconfigure_details",
+            "reconfigure_notes",
+            "project_detail_id",
+        ),
+        "ACQUISITION": (
+            "projects.acquisition_details",
+            "acquisition_notes",
+            "project_detail_id",
+        ),
+    }
     for pd in open_rows:
-        note_pd = str(pd.get("note") or "")
+        note_pd = str(pd.get("theme_src") or "")
         m = re.search(r"theme=([^;|]*)", note_pd, flags=re.I)
         if not m:
             continue
         if _norm_theme(m.group(1)) not in norms:
             continue
-        detail_ref = str(pd["reference_key"])
-        # Canonicalize theme= text + stamp theme_id so printout/later steps see it
+        detail_ref = str(pd["detail_ref"])
         new_note = re.sub(
             r"theme=[^;|]*",
             f"theme={catalog_name}",
@@ -1217,22 +1428,37 @@ def _cascade_theme_confirm(
             )
         else:
             new_note = f"{new_note.rstrip(' ;')}; theme_id={theme_id}"
+        action = str(pd.get("action_type") or "").strip().upper()
+        target = _CHILD_NOTE_UPDATE.get(action)
         try:
-            _execute(
-                """
-                UPDATE projects.project_details
-                SET
-                    note = %s,
-                    update_date = SYSUTCDATETIME(),
-                    update_by = %s
-                WHERE reference_key = %s AND status = N'OPEN'
-                """,
-                (new_note[:2000], actor, detail_ref),
-            )
+            if target:
+                table, col, key = target
+                _execute(
+                    f"""
+                    UPDATE {table}
+                    SET
+                        {col} = %s,
+                        update_date = SYSUTCDATETIME(),
+                        update_by = %s
+                    WHERE {key} = %s
+                    """,
+                    (new_note[:2000], actor, detail_ref),
+                )
+            else:
+                _execute(
+                    """
+                    UPDATE projects.project_details
+                    SET
+                        notes = %s,
+                        update_date = SYSUTCDATETIME(),
+                        update_by = %s
+                    WHERE reference_key = %s AND status = N'OPEN'
+                    """,
+                    (new_note[:2000], actor, detail_ref),
+                )
             open_stamped += 1
         except Exception:
             continue
-
     return {
         "uv_promoted": uv_promoted,
         "proposal_units": units,
