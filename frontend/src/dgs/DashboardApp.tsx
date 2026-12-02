@@ -6,6 +6,7 @@ import ExecutivePage from "../pages/ExecutivePage";
 import FinancePage from "../pages/FinancePage";
 import MarketPage from "../pages/MarketPage";
 import PerformancePage from "../pages/PerformancePage";
+import ThemeSoftwarePage, { type ThemeSoftwareSummary } from "../pages/ThemeSoftwarePage";
 import { DashboardMonthProvider } from "./MonthContext";
 import { useDashboardTheme } from "./ThemeContext";
 
@@ -14,6 +15,7 @@ export type DashboardRoute =
   | "/market"
   | "/analyst"
   | "/commission"
+  | "/theme-software"
   | "/finance"
   | "/performance";
 
@@ -22,6 +24,7 @@ const ROUTES: DashboardRoute[] = [
   "/market",
   "/analyst",
   "/commission",
+  "/theme-software",
   "/finance",
   "/performance",
 ];
@@ -55,8 +58,10 @@ function routePage(
   route: DashboardRoute,
   analystSummary: AnalystSummary | null,
   commissionSummary: CommissionSummary | null,
+  themeSoftwareSummary: ThemeSoftwareSummary | null,
   onAnalystResolved: () => void,
   onCommissionResolved: () => void,
+  onThemeSoftwareResolved: () => void,
 ) {
   switch (route) {
     case "/analyst":
@@ -64,6 +69,13 @@ function routePage(
     case "/commission":
       return (
         <CommissionPage summary={commissionSummary} onResolved={onCommissionResolved} />
+      );
+    case "/theme-software":
+      return (
+        <ThemeSoftwarePage
+          summary={themeSoftwareSummary}
+          onResolved={onThemeSoftwareResolved}
+        />
       );
     case "/market":
       return <MarketPage />;
@@ -119,6 +131,8 @@ export default function DashboardApp() {
   const [commissionSummary, setCommissionSummary] = useState<CommissionSummary | null>(
     null,
   );
+  const [themeSoftwareSummary, setThemeSoftwareSummary] =
+    useState<ThemeSoftwareSummary | null>(null);
 
   const setMonth = (next: string) => {
     setMonthState(next);
@@ -182,13 +196,28 @@ export default function DashboardApp() {
       });
   }, []);
 
+  const refreshThemeSoftwareSummary = useCallback(() => {
+    fetchJson<ThemeSoftwareSummary>("/api/theme-software-queue/summary")
+      .then((d) => {
+        setThemeSoftwareSummary(d);
+        window.dispatchEvent(
+          new CustomEvent("dgs-theme-software-open", { detail: d.open_count }),
+        );
+      })
+      .catch(() => {
+        setThemeSoftwareSummary(null);
+        window.dispatchEvent(new CustomEvent("dgs-theme-software-open", { detail: 0 }));
+      });
+  }, []);
+
   useEffect(() => {
     const through = periods[0]?.slice(0, 7) || "";
     if (through) {
       refreshAnalystSummary(through);
       refreshCommissionSummary(through);
     }
-  }, [periods, refreshAnalystSummary, refreshCommissionSummary]);
+    refreshThemeSoftwareSummary();
+  }, [periods, refreshAnalystSummary, refreshCommissionSummary, refreshThemeSoftwareSummary]);
 
   useEffect(() => {
     const onRoute = (e: Event) => {
@@ -199,7 +228,11 @@ export default function DashboardApp() {
     return () => window.removeEventListener("dgs-dashboard-route", onRoute);
   }, []);
 
-  const hidePeriod = route === "/analyst" || route === "/commission" || route === "/market";
+  const hidePeriod =
+    route === "/analyst" ||
+    route === "/commission" ||
+    route === "/theme-software" ||
+    route === "/market";
   const executive = route === "/executive";
   const market = route === "/market";
   const showHeader = !executive && !(market && health?.ok !== false);
@@ -234,8 +267,10 @@ export default function DashboardApp() {
             route,
             analystSummary,
             commissionSummary,
+            themeSoftwareSummary,
             () => refreshAnalystSummary(periods[0]?.slice(0, 7) || ""),
             () => refreshCommissionSummary(periods[0]?.slice(0, 7) || ""),
+            () => refreshThemeSoftwareSummary(),
           )}
         </div>
       </div>

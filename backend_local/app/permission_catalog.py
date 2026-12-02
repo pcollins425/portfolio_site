@@ -32,6 +32,7 @@ EMPLOYEES_AREA = "employees"
 ROLES_AREA = "roles"
 ANALYST_AREA = "dgs_analyst"
 COMMISSION_AREA = "dgs_commission"
+THEME_SOFTWARE_QUEUE_AREA = "dgs_theme_software_queue"
 EXPENSES_AREA = "expenses"
 EXPENSES_MASS_EDIT_AREA = "dgs_expenses_mass_edit"
 FINANCE_DASHBOARD_AREA = "dgs_finance_dashboard"
@@ -137,6 +138,7 @@ PERMISSION_CATALOG: tuple[CatalogArea, ...] = (
     CatalogArea("dgs_performance_intake", "Performance Intake", "dgs_app"),
     CatalogArea(ANALYST_AREA, "Analyst Queue", "dgs_app"),
     CatalogArea(COMMISSION_AREA, "Commission Queue", "dgs_app"),
+    CatalogArea(THEME_SOFTWARE_QUEUE_AREA, "Theme / Software Queue", "dgs_app"),
     # Stored as bare AppSheet tokens (``email: approval``); dict key is the full token.
     CatalogArea("email: approval", "Email · Approval", "email", (LEVEL_READ,)),
     CatalogArea("email: legal", "Email · Legal", "email", (LEVEL_READ,)),

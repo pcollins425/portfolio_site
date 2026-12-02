@@ -41,6 +41,12 @@
       items: [
         { id: "dash-analyst", route: "/analyst", label: "Analyst", requireArea: "dgs_analyst" },
         { id: "dash-identification", route: "/commission", label: "Identification", requireArea: "dgs_commission" },
+        {
+          id: "dash-theme-software",
+          route: "/theme-software",
+          label: "Theme / Software",
+          requireArea: "dgs_theme_software_queue",
+        },
       ],
     },
   ];
@@ -221,6 +227,7 @@
 
   let analystOpenMonths = 0;
   let commissionOpenMonths = 0;
+  let themeSoftwareOpen = 0;
 
   let dashboardBundlePromise = null;
   const MOBILE_TOP_NAV_MQ = window.matchMedia("(max-width: 900px)");
@@ -295,6 +302,9 @@
     }
     if (item.id === "dash-identification" && commissionOpenMonths > 0) {
       return `${item.label} (${commissionOpenMonths})`;
+    }
+    if (item.id === "dash-theme-software" && themeSoftwareOpen > 0) {
+      return `${item.label} (${themeSoftwareOpen})`;
     }
     return item.label;
   }
@@ -813,6 +823,13 @@
         badge.title = `${commissionOpenMonths} month${commissionOpenMonths === 1 ? "" : "s"} with open identification flags`;
         el.appendChild(badge);
       }
+      if (item.route === "/theme-software" && themeSoftwareOpen > 0) {
+        const badge = document.createElement("span");
+        badge.className = "dgs-analyst-badge";
+        badge.textContent = String(themeSoftwareOpen);
+        badge.title = `${themeSoftwareOpen} open theme/software candidate${themeSoftwareOpen === 1 ? "" : "s"}`;
+        el.appendChild(badge);
+      }
       nav.appendChild(el);
     }
   }
@@ -828,6 +845,13 @@
     const next = Math.max(0, Number(n) || 0);
     if (next === commissionOpenMonths) return;
     commissionOpenMonths = next;
+    renderDashboardSubnav(currentDashboardRoute());
+  }
+
+  function setThemeSoftwareOpen(n) {
+    const next = Math.max(0, Number(n) || 0);
+    if (next === themeSoftwareOpen) return;
+    themeSoftwareOpen = next;
     renderDashboardSubnav(currentDashboardRoute());
   }
 
@@ -900,6 +924,9 @@
     });
     window.addEventListener("dgs-commission-open-months", (e) => {
       setCommissionOpenMonths(e.detail);
+    });
+    window.addEventListener("dgs-theme-software-open", (e) => {
+      setThemeSoftwareOpen(e.detail);
     });
     const phoneMq = window.matchMedia("(max-width: 640px)");
     const onPhoneNavMode = () => {
