@@ -6,7 +6,9 @@ import ExecutivePage from "../pages/ExecutivePage";
 import FinancePage from "../pages/FinancePage";
 import MarketPage from "../pages/MarketPage";
 import PerformancePage from "../pages/PerformancePage";
-import ThemeSoftwarePage, { type ThemeSoftwareSummary } from "../pages/ThemeSoftwarePage";
+import ThemeSoftwarePage, {
+  type ThemeSoftwareSummary,
+} from "../pages/ThemeSoftwarePage";
 import { DashboardMonthProvider } from "./MonthContext";
 import { useDashboardTheme } from "./ThemeContext";
 

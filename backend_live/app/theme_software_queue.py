@@ -1,16 +1,19 @@
 """Theme/Software validation queue — Dashboard → Validation → Theme/Software.
 
-Durable rows live in ``projects.catalog_resolve_candidate``. Poller ingest
-enqueues unresolved theme/software; humans resolve in the app. This module
-does **not** invent ``vendors.themes`` / ``vendors.software`` on resolve yet —
-disposition only (alias / create / reject). Catalog apply + OPEN ``software_id``
-patch land when planned ingest starts feeding the queue.
+Durable rows: ``projects.catalog_resolve_candidate``.
+
+Theme-first (2026-12-02): Link / Promote invent or bind ``vendors.themes`` only.
+Compliance attaches software (+ cabinet) later. Edit rectifies title formatting
+and re-scores; it is not reject.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 from datetime import datetime, timezone
+from difflib import SequenceMatcher
 from typing import Any
 
 from fastapi import HTTPException
@@ -21,10 +24,15 @@ from app import permission_catalog as cat
 THEME_SOFTWARE_AREA = cat.THEME_SOFTWARE_QUEUE_AREA
 
 _RESOLVE_STATUSES = {
-    "alias": "confirmed_alias",
-    "create": "created",
+    "link": "confirmed_alias",
+    "alias": "confirmed_alias",  # back-compat
+    "promote": "created",
+    "create": "created",  # back-compat
     "reject": "rejected",
+    "defer_software": "software_deferred",
 }
+
+_TBD_THEME = "TH-05758"
 
 
 def _user_perms(user: dict[str, Any] | None) -> dict[str, str]:
@@ -74,19 +82,28 @@ def _actor(user: dict[str, Any] | None) -> str:
     return str(user.get("email") or user.get("employee_id") or user.get("name") or "unknown")
 
 
+def _norm_theme(s: str | None) -> str:
+    s = (s or "").lower()
+    s = re.sub(r"[:\-–—]+", " ", s)
+    s = re.sub(r"(.)\1{2,}", r"\1\1", s)
+    return "".join(re.sub(r"[^a-z0-9]+", " ", s).split())
+
+
+def _fingerprint(*parts: str) -> str:
+    raw = "|".join((p or "").strip().lower() for p in parts)
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:40]
+
+
+def _parse_json_field(val: Any) -> Any:
+    if isinstance(val, str) and val.strip():
+        try:
+            return json.loads(val)
+        except json.JSONDecodeError:
+            return val
+    return val
+
+
 def _row_to_flag(row: dict[str, Any]) -> dict[str, Any]:
-    near = row.get("near_miss_json")
-    if isinstance(near, str) and near.strip():
-        try:
-            near = json.loads(near)
-        except json.JSONDecodeError:
-            near = near
-    serials = row.get("serials_json")
-    if isinstance(serials, str) and serials.strip():
-        try:
-            serials = json.loads(serials)
-        except json.JSONDecodeError:
-            serials = serials
     return {
         "id": str(row["id"]),
         "fingerprint": row.get("fingerprint"),
@@ -98,25 +115,93 @@ def _row_to_flag(row: dict[str, Any]) -> dict[str, Any]:
         "proposed_theme_name": row.get("proposed_theme_name"),
         "near_miss_theme_id": row.get("near_miss_theme_id"),
         "near_miss_score": row.get("near_miss_score"),
-        "near_misses": near,
+        "near_misses": _parse_json_field(row.get("near_miss_json")),
         "media_hint": row.get("media_hint"),
         "os_hint": row.get("os_hint"),
+        "cabinet_hint": row.get("cabinet_hint"),
         "theme_id": row.get("theme_id"),
         "chosen_theme_id": row.get("chosen_theme_id"),
         "chosen_software_id": row.get("chosen_software_id"),
         "ims_id": row.get("ims_id"),
         "project_catalog_id": row.get("project_catalog_id"),
         "source_path": row.get("source_path"),
-        "serials": serials,
+        "source_kind": row.get("source_kind"),
+        "unverified_theme_id": (
+            str(row["unverified_theme_id"]) if row.get("unverified_theme_id") else None
+        ),
+        "serials": _parse_json_field(row.get("serials_json")),
         "note": row.get("note"),
         "created_at": row.get("created_at").isoformat() if row.get("created_at") else None,
+        "created_by": row.get("created_by"),
         "resolved_at": row.get("resolved_at").isoformat() if row.get("resolved_at") else None,
         "resolved_by": row.get("resolved_by"),
     }
 
 
+def _score_near_misses(
+    theme_name: str,
+    vendor_id: str | None,
+    *,
+    limit: int = 8,
+) -> tuple[str | None, float | None, list[dict[str, Any]]]:
+    name = (theme_name or "").strip()
+    if not name:
+        return None, None, []
+    params: list[Any] = []
+    vendor_clause = ""
+    if vendor_id:
+        vendor_clause = "AND t.vendor_id = %s"
+        params.append(vendor_id)
+    try:
+        rows = _query(
+            f"""
+            SELECT TOP (80)
+                t.reference_key AS theme_id,
+                t.theme_name,
+                t.vendor_id,
+                CAST(NULL AS nvarchar(200)) AS vendor_name
+            FROM vendors.themes t
+            WHERE (t.delete_request IS NULL OR LTRIM(RTRIM(t.delete_request)) = N'')
+              AND t.reference_key <> N'{_TBD_THEME}'
+              {vendor_clause}
+            ORDER BY t.theme_name
+            """,
+            tuple(params) if params else None,
+        )
+    except Exception:
+        return None, None, []
+    needle = _norm_theme(name)
+    scored: list[dict[str, Any]] = []
+    for r in rows:
+        cand = str(r.get("theme_name") or "")
+        key = _norm_theme(cand)
+        if not key:
+            continue
+        if needle == key:
+            score = 1.0
+        elif needle in key or key in needle:
+            score = 0.92
+        else:
+            score = float(SequenceMatcher(None, needle, key).ratio())
+        if score < 0.72:
+            continue
+        scored.append(
+            {
+                "theme_id": r["theme_id"],
+                "theme_name": cand,
+                "vendor_id": r.get("vendor_id"),
+                "vendor_name": r.get("vendor_name"),
+                "score": round(score, 4),
+            }
+        )
+    scored.sort(key=lambda x: (-x["score"], x["theme_name"]))
+    top = scored[:limit]
+    if not top:
+        return None, None, []
+    return top[0]["theme_id"], float(top[0]["score"]), top
+
+
 def queue_summary() -> dict[str, Any]:
-    """Open-count badge payload (not month-scoped)."""
     try:
         rows = _query(
             """
@@ -141,6 +226,8 @@ def queue_summary() -> dict[str, Any]:
             "new_candidate": by_kind.get("new_candidate", 0),
             "software_missing": by_kind.get("software_missing", 0),
         },
+        "theme_first": True,
+        "software_invent": False,
     }
 
 
@@ -170,9 +257,11 @@ def queue_list(*, status: str = "open", kind: str = "all", limit: int = 200) -> 
                 id, fingerprint, kind, status, vendor_id,
                 theme_hint, theme_hint_normalized, proposed_theme_name,
                 near_miss_theme_id, near_miss_score, near_miss_json,
-                media_hint, os_hint, theme_id, chosen_theme_id, chosen_software_id,
-                ims_id, project_catalog_id, source_path, serials_json, note,
-                created_at, resolved_at, resolved_by
+                media_hint, os_hint, cabinet_hint, theme_id,
+                chosen_theme_id, chosen_software_id,
+                ims_id, project_catalog_id, source_path, source_kind,
+                unverified_theme_id, serials_json, note,
+                created_at, created_by, resolved_at, resolved_by
             FROM projects.catalog_resolve_candidate
             WHERE {where}
             ORDER BY
@@ -201,12 +290,496 @@ def queue_list(*, status: str = "open", kind: str = "all", limit: int = 200) -> 
         "status": status,
         "kind": kind,
         "flags": flags,
-        "apply_catalog": False,
+        "apply_catalog": True,
+        "theme_first": True,
+        "software_invent": False,
         "note": (
-            "Disposition only for now — vendors.themes/software invent and OPEN "
-            "software_id patch land when planned ingest feeds this queue."
+            "Theme-first: Edit / Link / Promote invents or binds vendors.themes only. "
+            "Compliance attaches software (+ cabinet) later."
         ),
     }
+
+
+def _upsert_candidate(
+    *,
+    fingerprint: str,
+    kind: str,
+    vendor_id: str | None,
+    theme_name: str,
+    source_kind: str,
+    actor: str,
+    unverified_theme_id: str | None = None,
+    ims_id: str | None = None,
+    project_catalog_id: str | None = None,
+    source_path: str | None = None,
+    media_hint: str | None = None,
+    os_hint: str | None = None,
+    cabinet_hint: str | None = None,
+    serials: list[Any] | None = None,
+    note: str | None = None,
+) -> str:
+    """Insert or refresh a pending candidate. Returns 'inserted'|'updated'|'skipped'."""
+    name = " ".join((theme_name or "").split())
+    if len(name) < 2:
+        return "skipped"
+    norm = _norm_theme(name)
+    near_id, near_score, near_list = _score_near_misses(name, vendor_id)
+    if near_score is not None and near_score >= 0.92 and kind != "software_missing":
+        kind = "near_miss"
+    elif kind != "software_missing":
+        kind = "new_candidate" if not near_id else "near_miss"
+
+    existing = _query(
+        """
+        SELECT id, status
+        FROM projects.catalog_resolve_candidate
+        WHERE fingerprint = %s
+        """,
+        (fingerprint,),
+    )
+    near_json = json.dumps(near_list) if near_list else None
+    serials_json = json.dumps(serials) if serials is not None else None
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    if existing:
+        row = existing[0]
+        if str(row.get("status") or "") != "pending":
+            return "skipped"
+        _execute(
+            """
+            UPDATE projects.catalog_resolve_candidate
+            SET
+                kind = %s,
+                vendor_id = COALESCE(%s, vendor_id),
+                theme_hint = %s,
+                theme_hint_normalized = %s,
+                proposed_theme_name = %s,
+                near_miss_theme_id = %s,
+                near_miss_score = %s,
+                near_miss_json = %s,
+                media_hint = COALESCE(%s, media_hint),
+                os_hint = COALESCE(%s, os_hint),
+                cabinet_hint = COALESCE(%s, cabinet_hint),
+                ims_id = COALESCE(%s, ims_id),
+                project_catalog_id = COALESCE(%s, project_catalog_id),
+                source_path = COALESCE(%s, source_path),
+                source_kind = COALESCE(%s, source_kind),
+                unverified_theme_id = COALESCE(%s, unverified_theme_id),
+                serials_json = COALESCE(%s, serials_json),
+                note = COALESCE(%s, note),
+                update_date = %s,
+                update_by = %s
+            WHERE id = %s AND status = N'pending'
+            """,
+            (
+                kind,
+                vendor_id,
+                name,
+                norm,
+                name,
+                near_id,
+                near_score,
+                near_json,
+                media_hint,
+                os_hint,
+                cabinet_hint,
+                ims_id,
+                project_catalog_id,
+                source_path,
+                source_kind,
+                unverified_theme_id,
+                serials_json,
+                note,
+                now,
+                actor,
+                int(row["id"]),
+            ),
+        )
+        return "updated"
+
+    _execute(
+        """
+        INSERT INTO projects.catalog_resolve_candidate (
+            fingerprint, kind, status, vendor_id,
+            theme_hint, theme_hint_normalized, proposed_theme_name,
+            near_miss_theme_id, near_miss_score, near_miss_json,
+            media_hint, os_hint, cabinet_hint,
+            ims_id, project_catalog_id, source_path, source_kind,
+            unverified_theme_id, serials_json, note,
+            created_at, created_by, update_date, update_by
+        )
+        VALUES (
+            %s, %s, N'pending', %s,
+            %s, %s, %s,
+            %s, %s, %s,
+            %s, %s, %s,
+            %s, %s, %s, %s,
+            %s, %s, %s,
+            %s, %s, %s, %s
+        )
+        """,
+        (
+            fingerprint,
+            kind,
+            vendor_id,
+            name,
+            norm,
+            name,
+            near_id,
+            near_score,
+            near_json,
+            media_hint,
+            os_hint,
+            cabinet_hint,
+            ims_id,
+            project_catalog_id,
+            source_path,
+            source_kind,
+            unverified_theme_id,
+            serials_json,
+            note,
+            now,
+            actor,
+            now,
+            actor,
+        ),
+    )
+    return "inserted"
+
+
+def sync_queue(*, user: dict[str, Any] | None) -> dict[str, Any]:
+    """Enqueue Workbench unverified themes + OPEN project lines with theme= in note."""
+    actor = _actor(user)
+    inserted = updated = skipped = 0
+
+    uv_rows = _query(
+        """
+        SELECT
+            ut.uuid,
+            ut.reference_key,
+            ut.display_name,
+            ut.status,
+            MIN(u.cabinet_id) AS cabinet_id,
+            MIN(p.casino_id) AS casino_id,
+            MIN(p.reference_key) AS proposal_ref,
+            COUNT(u.uuid) AS unit_count
+        FROM projects.unverified_theme ut
+        LEFT JOIN projects.proposal_unit u ON u.unverified_theme_id = ut.uuid
+        LEFT JOIN projects.proposal p ON p.uuid = u.proposal_id
+        WHERE ut.status = N'unverified'
+        GROUP BY ut.uuid, ut.reference_key, ut.display_name, ut.status
+        """
+    )
+    for r in uv_rows:
+        name = str(r.get("display_name") or "").strip()
+        uv = str(r["uuid"])
+        fp = _fingerprint("workbench_temp", uv, _norm_theme(name))
+        # Best-effort vendor from cabinet (API login may lack vendors.cabinets SELECT)
+        vendor_id = None
+        cab = r.get("cabinet_id")
+        if cab:
+            try:
+                vrows = _query(
+                    """
+                    SELECT TOP 1 vendor_id
+                    FROM vendors.cabinets
+                    WHERE reference_key = %s
+                    """,
+                    (str(cab),),
+                )
+                if vrows:
+                    vendor_id = vrows[0].get("vendor_id")
+            except Exception:
+                vendor_id = None
+        result = _upsert_candidate(
+            fingerprint=fp,
+            kind="new_candidate",
+            vendor_id=vendor_id,
+            theme_name=name,
+            source_kind="workbench_temp",
+            actor=actor,
+            unverified_theme_id=uv,
+            source_path=str(r.get("proposal_ref") or r.get("reference_key") or ""),
+            cabinet_hint=str(cab) if cab else None,
+            note=(
+                f"Workbench temp {r.get('reference_key')} · "
+                f"{int(r.get('unit_count') or 0)} unit(s)"
+            ),
+        )
+        if result == "inserted":
+            inserted += 1
+        elif result == "updated":
+            updated += 1
+        else:
+            skipped += 1
+
+    # Planned OPEN lines that stamped theme= into note (Dec worksheet ingest pattern)
+    open_rows: list[dict[str, Any]] = []
+    try:
+        open_rows = _query(
+            """
+            SELECT
+                pd.reference_key AS detail_ref,
+                pd.project_id,
+                pd.serial_number,
+                pd.action,
+                pd.note,
+                pc.reference_key AS catalog_ref,
+                pc.ims_id,
+                id.software_id AS install_software,
+                cd.software_id AS convert_software
+            FROM projects.project_details pd
+            INNER JOIN projects.project_catalog pc ON pc.reference_key = pd.project_id
+            LEFT JOIN projects.installation_details id ON id.project_detail_id = pd.reference_key
+            LEFT JOIN projects.conversion_details cd ON cd.project_detail_id = pd.reference_key
+            WHERE pd.status = N'OPEN'
+              AND pd.note LIKE N'%theme=%'
+              AND (
+                    (pd.action LIKE N'INSTALL%' AND id.software_id IS NULL)
+                 OR (pd.action LIKE N'CONVERT%' AND cd.software_id IS NULL)
+                 OR (pd.action NOT LIKE N'INSTALL%' AND pd.action NOT LIKE N'CONVERT%')
+              )
+            """
+        )
+    except Exception:
+        open_rows = []
+    for r in open_rows:
+        note = str(r.get("note") or "")
+        m = re.search(r"theme=([^;|]*)", note, flags=re.I)
+        if not m:
+            continue
+        name = m.group(1).strip()
+        if not name or name.lower() in {"tbd", "n/a", "na", ""}:
+            continue
+        detail_ref = str(r.get("detail_ref") or "")
+        fp = _fingerprint("project_open", detail_ref, _norm_theme(name))
+        result = _upsert_candidate(
+            fingerprint=fp,
+            kind="new_candidate",
+            vendor_id=None,
+            theme_name=name,
+            source_kind="project_open",
+            actor=actor,
+            ims_id=str(r.get("ims_id") or "") or None,
+            project_catalog_id=str(r.get("catalog_ref") or "") or None,
+            source_path=detail_ref,
+            serials=[r.get("serial_number")] if r.get("serial_number") else None,
+            note=f"OPEN {r.get('action')} {detail_ref}",
+        )
+        if result == "inserted":
+            inserted += 1
+        elif result == "updated":
+            updated += 1
+        else:
+            skipped += 1
+
+    summary = queue_summary()
+    return {
+        "ok": True,
+        "inserted": inserted,
+        "updated": updated,
+        "skipped": skipped,
+        **summary,
+    }
+
+
+def edit_candidate(
+    *,
+    candidate_id: str,
+    proposed_theme_name: str,
+    note: str,
+    user: dict[str, Any] | None,
+    vendor_id: str | None = None,
+) -> dict[str, Any]:
+    """Fix title formatting; re-score; stay pending (or surface better near-miss)."""
+    name = " ".join((proposed_theme_name or "").split())
+    if len(name) < 2:
+        raise HTTPException(status_code=400, detail="proposed_theme_name required")
+    note_clean = (note or "").strip()
+    if len(note_clean) < 3:
+        raise HTTPException(status_code=400, detail="note required (min 3 chars)")
+
+    try:
+        cid = int(str(candidate_id).strip())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="id must be numeric") from exc
+
+    rows = _query(
+        """
+        SELECT id, status, vendor_id, unverified_theme_id
+        FROM projects.catalog_resolve_candidate
+        WHERE id = %s
+        """,
+        (cid,),
+    )
+    if not rows:
+        raise HTTPException(status_code=404, detail="candidate not found")
+    if str(rows[0].get("status") or "") != "pending":
+        raise HTTPException(status_code=409, detail="candidate already resolved")
+
+    vid = (vendor_id or "").strip() or rows[0].get("vendor_id")
+    near_id, near_score, near_list = _score_near_misses(name, vid)
+    kind = "near_miss" if near_id else "new_candidate"
+    if near_score is not None and near_score >= 0.92:
+        kind = "near_miss"
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    actor = _actor(user)
+    near_json = json.dumps(near_list) if near_list else None
+    norm = _norm_theme(name)
+
+    _execute(
+        """
+        UPDATE projects.catalog_resolve_candidate
+        SET
+            kind = %s,
+            vendor_id = COALESCE(%s, vendor_id),
+            theme_hint = %s,
+            theme_hint_normalized = %s,
+            proposed_theme_name = %s,
+            near_miss_theme_id = %s,
+            near_miss_score = %s,
+            near_miss_json = %s,
+            note = %s,
+            update_date = %s,
+            update_by = %s
+        WHERE id = %s AND status = N'pending'
+        """,
+        (
+            kind,
+            vid,
+            name,
+            norm,
+            name,
+            near_id,
+            near_score,
+            near_json,
+            note_clean,
+            now,
+            actor,
+            cid,
+        ),
+    )
+
+    # Keep Workbench temp display name in sync when linked
+    uv = rows[0].get("unverified_theme_id")
+    if uv:
+        key = norm
+        _execute(
+            """
+            UPDATE projects.unverified_theme
+            SET
+                display_name = %s,
+                name_key = %s,
+                update_date = SYSUTCDATETIME(),
+                update_by = %s
+            WHERE uuid = %s AND status = N'unverified'
+            """,
+            (name, key, actor, str(uv)),
+        )
+
+    refreshed = _query(
+        """
+        SELECT TOP 1
+            id, fingerprint, kind, status, vendor_id,
+            theme_hint, theme_hint_normalized, proposed_theme_name,
+            near_miss_theme_id, near_miss_score, near_miss_json,
+            media_hint, os_hint, cabinet_hint, theme_id,
+            chosen_theme_id, chosen_software_id,
+            ims_id, project_catalog_id, source_path, source_kind,
+            unverified_theme_id, serials_json, note,
+            created_at, created_by, resolved_at, resolved_by
+        FROM projects.catalog_resolve_candidate
+        WHERE id = %s
+        """,
+        (cid,),
+    )
+    return {
+        "ok": True,
+        "action": "edit",
+        "status": "pending",
+        "flag": _row_to_flag(refreshed[0]) if refreshed else None,
+        "resolved_by": actor,
+    }
+
+
+def _create_theme(*, theme_name: str, vendor_id: str | None, actor: str) -> str:
+    name = " ".join((theme_name or "").split())
+    if len(name) < 2:
+        raise HTTPException(status_code=400, detail="theme name too short")
+    if not vendor_id:
+        raise HTTPException(
+            status_code=400,
+            detail="vendor_id required to promote/create a theme",
+        )
+    # Exact under vendor?
+    hit = _query(
+        """
+        SELECT reference_key
+        FROM vendors.themes
+        WHERE vendor_id = %s
+          AND LOWER(LTRIM(RTRIM(theme_name))) = LOWER(%s)
+          AND (delete_request IS NULL OR LTRIM(RTRIM(delete_request)) = N'')
+        """,
+        (vendor_id, name),
+    )
+    if hit:
+        return str(hit[0]["reference_key"])
+
+    _execute(
+        """
+        INSERT INTO vendors.themes (theme_name, vendor_id, update_by, change_log)
+        VALUES (%s, %s, %s, %s)
+        """,
+        (
+            name,
+            vendor_id,
+            actor,
+            "theme_software_queue promote",
+        ),
+    )
+    created = _query(
+        """
+        SELECT reference_key
+        FROM vendors.themes
+        WHERE vendor_id = %s
+          AND LOWER(LTRIM(RTRIM(theme_name))) = LOWER(%s)
+          AND (delete_request IS NULL OR LTRIM(RTRIM(delete_request)) = N'')
+        ORDER BY insert_date DESC
+        """,
+        (vendor_id, name),
+    )
+    if not created:
+        raise HTTPException(status_code=500, detail="theme insert did not return a key")
+    return str(created[0]["reference_key"])
+
+
+def _stamp_unverified_promoted(*, uv_id: str | None, theme_id: str, actor: str) -> None:
+    if not uv_id:
+        return
+    _execute(
+        """
+        UPDATE projects.unverified_theme
+        SET
+            status = N'promoted',
+            promoted_theme_id = %s,
+            update_date = SYSUTCDATETIME(),
+            update_by = %s
+        WHERE uuid = %s
+        """,
+        (theme_id, actor, uv_id),
+    )
+    _execute(
+        """
+        UPDATE projects.proposal_unit
+        SET
+            proposed_theme_id = %s,
+            unverified_theme_id = NULL,
+            update_date = SYSUTCDATETIME(),
+            update_by = %s
+        WHERE unverified_theme_id = %s
+        """,
+        (theme_id, actor, uv_id),
+    )
 
 
 def resolve_candidate(
@@ -217,10 +790,24 @@ def resolve_candidate(
     user: dict[str, Any] | None,
     chosen_theme_id: str | None = None,
     chosen_software_id: str | None = None,
+    proposed_theme_name: str | None = None,
+    vendor_id: str | None = None,
 ) -> dict[str, Any]:
     action = (action or "").strip().lower()
+    if action == "edit":
+        return edit_candidate(
+            candidate_id=candidate_id,
+            proposed_theme_name=proposed_theme_name or "",
+            note=note,
+            user=user,
+            vendor_id=vendor_id,
+        )
+
     if action not in _RESOLVE_STATUSES:
-        raise HTTPException(status_code=400, detail="action must be alias|create|reject")
+        raise HTTPException(
+            status_code=400,
+            detail="action must be edit|link|promote|reject|defer_software",
+        )
 
     note_clean = (note or "").strip()
     if len(note_clean) < 3:
@@ -233,7 +820,9 @@ def resolve_candidate(
 
     rows = _query(
         """
-        SELECT id, status, kind
+        SELECT
+            id, status, kind, vendor_id, proposed_theme_name, theme_hint,
+            near_miss_theme_id, unverified_theme_id, source_kind
         FROM projects.catalog_resolve_candidate
         WHERE id = %s
         """,
@@ -241,18 +830,50 @@ def resolve_candidate(
     )
     if not rows:
         raise HTTPException(status_code=404, detail="candidate not found")
-    if str(rows[0].get("status") or "") != "pending":
+    row = rows[0]
+    if str(row.get("status") or "") != "pending":
         raise HTTPException(status_code=409, detail="candidate already resolved")
 
     new_status = _RESOLVE_STATUSES[action]
     theme_id = (chosen_theme_id or "").strip() or None
     software_id = (chosen_software_id or "").strip() or None
-
-    if action == "alias" and not theme_id:
-        raise HTTPException(status_code=400, detail="chosen_theme_id required for alias")
-
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
     actor = _actor(user)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    vid = (vendor_id or "").strip() or row.get("vendor_id")
+    title = " ".join(
+        (proposed_theme_name or row.get("proposed_theme_name") or row.get("theme_hint") or "").split()
+    )
+
+    if action in ("link", "alias"):
+        if not theme_id:
+            theme_id = (row.get("near_miss_theme_id") or "").strip() or None
+        if not theme_id:
+            raise HTTPException(status_code=400, detail="chosen_theme_id required for link")
+        exists = _query(
+            "SELECT reference_key FROM vendors.themes WHERE reference_key = %s",
+            (theme_id,),
+        )
+        if not exists:
+            raise HTTPException(status_code=400, detail=f"theme {theme_id} not found")
+
+    if action in ("promote", "create"):
+        theme_id = _create_theme(theme_name=title, vendor_id=vid, actor=actor)
+
+    if action == "defer_software":
+        # Theme may already be chosen; software stays for compliance.
+        if not theme_id:
+            theme_id = (row.get("near_miss_theme_id") or row.get("chosen_theme_id") or "").strip() or None
+
+    if theme_id and action in ("link", "alias", "promote", "create"):
+        _stamp_unverified_promoted(
+            uv_id=str(row["unverified_theme_id"]) if row.get("unverified_theme_id") else None,
+            theme_id=theme_id,
+            actor=actor,
+        )
+
+    # Never invent software here
+    if software_id and action not in ("defer_software",):
+        software_id = None
 
     _execute(
         """
@@ -260,22 +881,41 @@ def resolve_candidate(
         SET
             status = %s,
             note = %s,
+            vendor_id = COALESCE(%s, vendor_id),
+            proposed_theme_name = COALESCE(%s, proposed_theme_name),
             chosen_theme_id = COALESCE(%s, chosen_theme_id),
             chosen_software_id = COALESCE(%s, chosen_software_id),
+            theme_id = COALESCE(%s, theme_id),
             resolved_at = %s,
             resolved_by = %s,
             update_date = %s,
             update_by = %s
         WHERE id = %s AND status = N'pending'
         """,
-        (new_status, note_clean, theme_id, software_id, now, actor, now, actor, cid),
+        (
+            new_status,
+            note_clean,
+            vid,
+            title or None,
+            theme_id,
+            software_id,
+            theme_id,
+            now,
+            actor,
+            now,
+            actor,
+            cid,
+        ),
     )
 
     return {
         "id": str(cid),
         "status": new_status,
         "action": action,
-        "apply_catalog": False,
+        "chosen_theme_id": theme_id,
+        "apply_catalog": True,
+        "theme_first": True,
+        "software_invent": False,
         "resolved_by": actor,
         "resolved_at": now.isoformat() + "Z",
     }

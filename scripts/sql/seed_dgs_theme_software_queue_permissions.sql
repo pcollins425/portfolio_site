@@ -1,32 +1,28 @@
 /*
-  Seed Validation > Theme/Software queue permission (dgs_theme_software_queue).
-  Paul: ALL_CHANGES. Barry: UPDATES_ONLY (resolve).
-  Additive -- does not wipe other overrides. Re-login required.
+  Seed dgs_theme_software_queue for Paul + Barry (Validation Theme/Software).
+  Re-login required after apply.
 */
 USE [dgs_application_db];
 GO
 
+DECLARE @token NVARCHAR(80) = N'dgs_theme_software_queue: UPDATES_ONLY';
 DECLARE @ref NVARCHAR(25);
 DECLARE @blob NVARCHAR(MAX);
-DECLARE @token NVARCHAR(80);
-DECLARE @tokens TABLE (token NVARCHAR(80), email NVARCHAR(256), emp NVARCHAR(25));
 
-INSERT INTO @tokens (token, email, emp) VALUES
-    (N'dgs_theme_software_queue: ALL_CHANGES', N'paulc@dynamicgamingsolutions.com', N'EMP-000040'),
-    (N'dgs_theme_software_queue: UPDATES_ONLY', N'barryd@dynamicgamingsolutions.com', N'EMP-000068');
-
-DECLARE tok CURSOR LOCAL FAST_FORWARD FOR
-    SELECT t.token, er.reference_key
-    FROM @tokens t
-    INNER JOIN employees.employee_roles er
-        ON er.active = 1
-       AND (
-            LOWER(er.email) = t.email
-            OR er.reference_key = t.emp
+DECLARE refs CURSOR LOCAL FAST_FORWARD FOR
+    SELECT er.reference_key
+    FROM employees.employee_roles er
+    WHERE er.active = 1
+      AND (
+            er.reference_key IN (N'EMP-000040', N'EMP-000068')
+         OR LOWER(er.email) IN (
+                N'paulc@dynamicgamingsolutions.com',
+                N'barryd@dynamicgamingsolutions.com'
+            )
           );
 
-OPEN tok;
-FETCH NEXT FROM tok INTO @token, @ref;
+OPEN refs;
+FETCH NEXT FROM refs INTO @ref;
 WHILE @@FETCH_STATUS = 0
 BEGIN
     SELECT @blob = override_permissions
@@ -51,19 +47,25 @@ BEGIN
     SET
         er.combined_permissions = CASE
             WHEN r.permissions IS NULL OR LTRIM(RTRIM(r.permissions)) = N''
-                THEN LTRIM(RTRIM(ISNULL(er.override_permissions, N'')))
+                THEN er.override_permissions
             WHEN er.override_permissions IS NULL OR LTRIM(RTRIM(er.override_permissions)) = N''
-                THEN LTRIM(RTRIM(r.permissions))
-            ELSE LTRIM(RTRIM(r.permissions)) + N', ' + LTRIM(RTRIM(er.override_permissions))
+                THEN r.permissions
+            ELSE LTRIM(RTRIM(r.permissions)) + N', ' + er.override_permissions
         END,
         er.update_date = GETDATE(),
-        er.update_by = N'dgs_theme_software_queue seed (combined)'
+        er.update_by = N'dgs_theme_software_queue seed'
     FROM employees.employee_roles er
     LEFT JOIN employees.roles r ON r.reference_key = er.role_id
     WHERE er.reference_key = @ref;
 
-    FETCH NEXT FROM tok INTO @token, @ref;
+    FETCH NEXT FROM refs INTO @ref;
 END
-CLOSE tok;
-DEALLOCATE tok;
+CLOSE refs;
+DEALLOCATE refs;
+GO
+
+SELECT reference_key, name, email,
+       CASE WHEN combined_permissions LIKE N'%dgs_theme_software_queue:%' THEN 1 ELSE 0 END AS has_area
+FROM employees.employee_roles
+WHERE reference_key IN (N'EMP-000040', N'EMP-000068');
 GO
