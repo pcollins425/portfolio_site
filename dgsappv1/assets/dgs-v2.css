@@ -4988,6 +4988,17 @@ body.dgs-projects-v2 .dgs-prj-ims-split .dgs-v2-list-panel {
   font-weight: 600;
 }
 
+.dgs-prj-printout-day-issue {
+  margin-bottom: 10px;
+}
+
+.dgs-prj-printout-day-issue h4 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dgs-v2-heading);
+}
+
 .dgs-prj-printout-day-empty {
   margin: 8px 0 0;
   color: var(--dgs-v2-text-muted);

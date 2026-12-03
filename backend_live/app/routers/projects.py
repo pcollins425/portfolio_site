@@ -1133,16 +1133,60 @@ def catalog_printout(
     }
 
 
+def _fsr_day_text_present(row: dict[str, Any], *keys: str) -> bool:
+    for key in keys:
+        val = row.get(key)
+        if val is not None and str(val).strip():
+            return True
+    return False
+
+
 def _fsr_day_is_filled(row: dict[str, Any]) -> bool:
-    """Day tab visible when complete, submitted, or notes non-blank."""
+    """Day tab visible when complete, submitted, or any day narrative present."""
     if row.get("is_complete") in (1, True, "1", b"\x01"):
         return True
     if row.get("submitted_at"):
         return True
-    notes = row.get("notes")
-    if notes is not None and str(notes).strip():
+    if row.get("project_complete") in (1, True, "1", b"\x01"):
+        return True
+    if row.get("time_in") is not None or row.get("time_out") is not None:
+        return True
+    if _fsr_day_text_present(
+        row,
+        "notes",
+        "comments",
+        "hardware_issues",
+        "software_issues",
+        "operations_prep_issues",
+        "casino_delay_issues",
+        "project_issues",
+        "software_return_note",
+    ):
         return True
     return False
+
+
+def _fsr_hours_value(v: Any):
+    if v is None:
+        return None
+    if isinstance(v, Decimal):
+        return float(v)
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return _json_value(v)
+
+
+def _fsr_time_value(v: Any) -> str | None:
+    if v is None:
+        return None
+    if hasattr(v, "strftime"):
+        try:
+            return v.strftime("%H:%M")
+        except Exception:
+            pass
+    text = str(v).strip()
+    return text[:5] if len(text) >= 5 else text or None
 
 
 @router.get("/catalog/{reference_key}/fsr-days")
@@ -1152,8 +1196,8 @@ def catalog_fsr_days(
 ):
     """Filled-out FSR days for a catalog project (printout sheet tabs).
 
-    Source: ``projects.fsr_day`` + linked ``projects.fsr_note``. Empty shells
-    (incomplete, no notes, no submit) are omitted.
+    Source: ``projects.fsr_day`` (incl. walkthrough narrative) + linked
+    ``projects.fsr_note``. Empty shells are omitted.
     """
     _assert_catalog(user)
 
@@ -1186,7 +1230,14 @@ def catalog_fsr_days(
         day_rows = _query(
             """
             SELECT
-                fsr_day_id, day_number, work_date, is_complete,
+                fsr_day_id, day_number, work_date, is_complete, project_complete,
+                time_in, time_out,
+                hardware_issues, hardware_hours,
+                software_issues, software_hours,
+                operations_prep_issues, operations_prep_hours,
+                casino_delay_issues, casino_delay_hours,
+                project_issues, project_issue_hours,
+                comments, software_return, software_return_note,
                 notes, submitted_at, submitted_by
             FROM projects.fsr_day
             WHERE ims_id = %s
@@ -1232,12 +1283,30 @@ def catalog_fsr_days(
     for r in filled:
         did = str(r.get("fsr_day_id") or "")
         complete = r.get("is_complete") in (1, True, "1", b"\x01")
+        project_complete = r.get("project_complete") in (1, True, "1", b"\x01")
+        software_return = r.get("software_return") in (1, True, "1", b"\x01")
         days_out.append(
             {
                 "fsr_day_id": did or None,
                 "day_number": int(r.get("day_number") or 0),
                 "work_date": _date_only(r.get("work_date")),
                 "is_complete": bool(complete),
+                "project_complete": bool(project_complete),
+                "time_in": _fsr_time_value(r.get("time_in")),
+                "time_out": _fsr_time_value(r.get("time_out")),
+                "hardware_issues": _json_value(r.get("hardware_issues")),
+                "hardware_hours": _fsr_hours_value(r.get("hardware_hours")),
+                "software_issues": _json_value(r.get("software_issues")),
+                "software_hours": _fsr_hours_value(r.get("software_hours")),
+                "operations_prep_issues": _json_value(r.get("operations_prep_issues")),
+                "operations_prep_hours": _fsr_hours_value(r.get("operations_prep_hours")),
+                "casino_delay_issues": _json_value(r.get("casino_delay_issues")),
+                "casino_delay_hours": _fsr_hours_value(r.get("casino_delay_hours")),
+                "project_issues": _json_value(r.get("project_issues")),
+                "project_issue_hours": _fsr_hours_value(r.get("project_issue_hours")),
+                "comments": _json_value(r.get("comments")),
+                "software_return": bool(software_return),
+                "software_return_note": _json_value(r.get("software_return_note")),
                 "notes": _json_value(r.get("notes")),
                 "submitted_at": _json_value(r.get("submitted_at")),
                 "submitted_by": _json_value(r.get("submitted_by")),
