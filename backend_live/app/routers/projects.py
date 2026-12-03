@@ -14,6 +14,7 @@ Read-only v1 (2026-07-09 plan):
 
 from __future__ import annotations
 
+import json
 import math
 import os
 from datetime import date, datetime, timedelta
@@ -1252,6 +1253,7 @@ def catalog_fsr_days(
     day_ids = [str(r.get("fsr_day_id")) for r in filled if r.get("fsr_day_id")]
 
     notes_by_day: dict[str, list[dict[str, Any]]] = {d: [] for d in day_ids}
+    disc_by_day: dict[str, list[dict[str, Any]]] = {d: [] for d in day_ids}
     if day_ids:
         placeholders = ",".join(["%s"] * len(day_ids))
         try:
@@ -1278,6 +1280,68 @@ def catalog_fsr_days(
                         "created_at": _json_value(nr.get("created_at")),
                     }
                 )
+
+        try:
+            disc_rows = _query(
+                f"""
+                SELECT
+                    d.discrepancy_id,
+                    d.fsr_day_id,
+                    d.project_detail_id,
+                    d.related_detail_id,
+                    d.change_type,
+                    d.before_json,
+                    d.after_json,
+                    d.note,
+                    d.created_by,
+                    d.created_at,
+                    a.serial_number AS serial_number,
+                    ar.serial_number AS related_serial_number
+                FROM projects.fsr_discrepancy d
+                LEFT JOIN projects.project_details pd
+                  ON pd.reference_key = d.project_detail_id
+                LEFT JOIN inventory.assets a ON a.reference_key = pd.asset_id
+                LEFT JOIN projects.project_details pdr
+                  ON pdr.reference_key = d.related_detail_id
+                LEFT JOIN inventory.assets ar ON ar.reference_key = pdr.asset_id
+                WHERE d.fsr_day_id IN ({placeholders})
+                ORDER BY d.created_at
+                """,
+                tuple(day_ids),
+            )
+        except Exception:
+            disc_rows = []
+        for dr in disc_rows:
+            did = str(dr.get("fsr_day_id") or "")
+            if did not in disc_by_day:
+                continue
+            before = dr.get("before_json")
+            after = dr.get("after_json")
+            if isinstance(before, str):
+                try:
+                    before = json.loads(before)
+                except Exception:
+                    pass
+            if isinstance(after, str):
+                try:
+                    after = json.loads(after)
+                except Exception:
+                    pass
+            disc_by_day[did].append(
+                {
+                    "discrepancy_id": _json_value(dr.get("discrepancy_id")),
+                    "change_type": _json_value(dr.get("change_type")),
+                    "project_detail_id": _json_value(dr.get("project_detail_id")),
+                    "related_detail_id": _json_value(dr.get("related_detail_id")),
+                    "serial_number": _json_value(dr.get("serial_number")),
+                    "related_serial_number": _json_value(dr.get("related_serial_number")),
+                    "before": before,
+                    "after": after,
+                    "note": _json_value(dr.get("note")),
+                    "created_by": _json_value(dr.get("created_by")),
+                    "created_at": _json_value(dr.get("created_at")),
+                }
+            )
 
     days_out: list[dict[str, Any]] = []
     for r in filled:
@@ -1311,6 +1375,7 @@ def catalog_fsr_days(
                 "submitted_at": _json_value(r.get("submitted_at")),
                 "submitted_by": _json_value(r.get("submitted_by")),
                 "notes_extra": notes_by_day.get(did, []),
+                "discrepancies": disc_by_day.get(did, []),
             }
         )
 

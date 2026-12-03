@@ -1107,6 +1107,52 @@
       })
       .join("");
 
+    const discLabels = {
+      denom_par: "Par / denom",
+      location: "Location (ZBL)",
+      theme_swap: "Theme ↔ serial swap",
+      move_asset: "MOVE changed asset #",
+      did_not_happen: "Didn’t happen / deferred",
+    };
+    const discs = Array.isArray(day.discrepancies) ? day.discrepancies : [];
+    const discHtml = discs
+      .map((d) => {
+        const note = printoutVal(d.note);
+        const after = d.after && typeof d.after === "object" ? d.after : null;
+        const before = d.before && typeof d.before === "object" ? d.before : null;
+        const afterNote = after ? printoutVal(after.note) : "";
+        const body = note || afterNote;
+        const typ = discLabels[d.change_type] || printoutVal(d.change_type) || "Change";
+        const serialBits = [
+          printoutVal(d.serial_number) || printoutVal(after?.from_serial),
+          printoutVal(d.related_serial_number) || printoutVal(after?.to_serial),
+        ].filter(Boolean);
+        const themeBits = [
+          printoutVal(before?.theme_name) || printoutVal(after?.from_theme),
+          printoutVal(after?.to_theme),
+        ].filter(Boolean);
+        const detailParts = [];
+        if (serialBits.length) detailParts.push(serialBits.join(" ↔ "));
+        if (themeBits.length) detailParts.push(themeBits.join(" → "));
+        if (after && (after.zone || after.bank || after.location)) {
+          detailParts.push(
+            ["Z" + (after.zone || "—"), "B" + (after.bank || "—"), "L" + (after.location || "—")].join("/")
+          );
+        }
+        if (after?.asset_no) detailParts.push(`Asset ${after.asset_no}`);
+        if (!body && !detailParts.length) return "";
+        return `
+          <div class="dgs-prj-printout-day-issue">
+            <h4>${esc(typ)}${detailParts.length ? ` · ${esc(detailParts.join(" · "))}` : ""}</h4>
+            ${
+              body
+                ? `<pre class="dgs-prj-printout-day-notes">${esc(body)}</pre>`
+                : ""
+            }
+          </div>`;
+      })
+      .join("");
+
     pane.innerHTML = `
       ${metaHtml ? `<dl class="dgs-prj-printout-day-meta">${metaHtml}</dl>` : ""}
       ${
@@ -1115,12 +1161,17 @@
           : ""
       }
       ${
+        discHtml
+          ? `<div class="dgs-prj-printout-day-block"><h3>Discrepancies</h3>${discHtml}</div>`
+          : ""
+      }
+      ${
         extrasHtml
           ? `<div class="dgs-prj-printout-day-block"><h3>Related notes</h3>${extrasHtml}</div>`
           : ""
       }
       ${
-        !metaHtml && !noteBlocks && !extrasHtml
+        !metaHtml && !noteBlocks && !discHtml && !extrasHtml
           ? `<p class="dgs-prj-printout-day-empty">No FSR notes on this day.</p>`
           : ""
       }`;
