@@ -1020,12 +1020,21 @@
   function fsrIssueBlock(label, text, hours) {
     const body = printoutVal(text);
     if (!body) return "";
-    const hrs = hours === 0 || hours ? ` · ${esc(String(hours))} hr` : "";
+    const hrs =
+      hours === 0 || (hours !== null && hours !== undefined && hours !== "")
+        ? ` · ${esc(String(hours))} hr`
+        : "";
     return `
       <div class="dgs-prj-printout-day-issue">
         <h4>${esc(label)}${hrs}</h4>
         <pre class="dgs-prj-printout-day-notes">${esc(body)}</pre>
       </div>`;
+  }
+
+  function fsrMetaItem(label, value) {
+    const text = printoutVal(value);
+    if (!text) return "";
+    return `<div><dt>${esc(label)}</dt><dd>${esc(text)}</dd></div>`;
   }
 
   function renderFsrDayPane(day) {
@@ -1035,68 +1044,84 @@
       pane.innerHTML = `<p class="dgs-prj-printout-day-empty">No FSR day selected.</p>`;
       return;
     }
-    const complete = day.project_complete
+
+    const status = day.project_complete
       ? "Project complete"
       : day.is_complete
         ? "Complete"
-        : "Incomplete";
-    const workDate = printoutVal(day.work_date) || "—";
-    const timeIn = printoutVal(day.time_in) || "—";
-    const timeOut = printoutVal(day.time_out) || "—";
+        : day.submitted_at
+          ? "Submitted"
+          : "";
+    const timeIn = printoutVal(day.time_in);
+    const timeOut = printoutVal(day.time_out);
+    const timeRange =
+      timeIn || timeOut ? `${timeIn || "—"} – ${timeOut || "—"}` : "";
     const submittedAt = printoutVal(day.submitted_at) || "";
     const submittedBy = printoutVal(day.submitted_by) || "";
     const submitted =
       submittedAt || submittedBy
         ? [submittedAt, submittedBy].filter(Boolean).join(" · ")
-        : "—";
-    const notes = printoutVal(day.notes);
-    const comments = printoutVal(day.comments);
-    const extras = Array.isArray(day.notes_extra) ? day.notes_extra : [];
-    const extrasHtml = extras.length
-      ? extras
-          .map((n) => {
-            const typ = printoutVal(n.note_type) || "general";
-            const body = printoutVal(n.body) || "";
-            return `<div class="dgs-prj-printout-day-extra"><span class="dgs-prj-printout-day-extra-type">${esc(typ)}</span>${esc(body)}</div>`;
-          })
-          .join("")
-      : "";
-    const issuesHtml = [
-      fsrIssueBlock("Hardware Issues", day.hardware_issues, day.hardware_hours),
-      fsrIssueBlock("Software Issues", day.software_issues, day.software_hours),
-      fsrIssueBlock("Operations Prep Issues", day.operations_prep_issues, day.operations_prep_hours),
-      fsrIssueBlock("Delays from casino", day.casino_delay_issues, day.casino_delay_hours),
-      fsrIssueBlock("Project Issues", day.project_issues, day.project_issue_hours),
-    ].join("");
-    const softReturn = day.software_return
-      ? `<p><strong>Software return:</strong> ${esc(printoutVal(day.software_return_note) || "Yes")}</p>`
-      : "";
-    const narrativeHtml = [
-      issuesHtml,
-      comments ? `<div class="dgs-prj-printout-day-issue"><h4>Comments</h4><pre class="dgs-prj-printout-day-notes">${esc(comments)}</pre></div>` : "",
-      softReturn,
-      notes ? `<div class="dgs-prj-printout-day-issue"><h4>Legacy day notes</h4><pre class="dgs-prj-printout-day-notes">${esc(notes)}</pre></div>` : "",
+        : "";
+
+    const metaHtml = [
+      fsrMetaItem("Day", day.day_number != null ? String(day.day_number) : ""),
+      fsrMetaItem("Work date", day.work_date),
+      fsrMetaItem("Time", timeRange),
+      fsrMetaItem("Status", status),
+      fsrMetaItem("Submitted", submitted),
     ].join("");
 
+    // Only fields with typed notes / content — skip blanks.
+    const noteBlocks = [
+      fsrIssueBlock("Hardware Issues", day.hardware_issues, day.hardware_hours),
+      fsrIssueBlock("Software Issues", day.software_issues, day.software_hours),
+      fsrIssueBlock(
+        "Operations Prep Issues",
+        day.operations_prep_issues,
+        day.operations_prep_hours
+      ),
+      fsrIssueBlock(
+        "Delays from casino",
+        day.casino_delay_issues,
+        day.casino_delay_hours
+      ),
+      fsrIssueBlock("Project Issues", day.project_issues, day.project_issue_hours),
+      fsrIssueBlock("Comments", day.comments, null),
+      day.software_return || printoutVal(day.software_return_note)
+        ? fsrIssueBlock(
+            "Software return",
+            printoutVal(day.software_return_note) || "Yes",
+            null
+          )
+        : "",
+      fsrIssueBlock("Day notes", day.notes, null),
+    ].join("");
+
+    const extras = Array.isArray(day.notes_extra) ? day.notes_extra : [];
+    const extrasHtml = extras
+      .map((n) => {
+        const body = printoutVal(n.body);
+        if (!body) return "";
+        const typ = printoutVal(n.note_type) || "note";
+        return `<div class="dgs-prj-printout-day-extra"><span class="dgs-prj-printout-day-extra-type">${esc(typ)}</span>${esc(body)}</div>`;
+      })
+      .join("");
+
     pane.innerHTML = `
-      <dl class="dgs-prj-printout-day-meta">
-        <div><dt>Day</dt><dd>${esc(String(day.day_number || "—"))}</dd></div>
-        <div><dt>Work date</dt><dd>${esc(workDate)}</dd></div>
-        <div><dt>Time</dt><dd>${esc(timeIn)} – ${esc(timeOut)}</dd></div>
-        <div><dt>Status</dt><dd>${esc(complete)}</dd></div>
-        <div><dt>Submitted</dt><dd>${esc(submitted)}</dd></div>
-      </dl>
-      <div class="dgs-prj-printout-day-block">
-        <h3>Day narrative</h3>
-        ${
-          narrativeHtml.trim()
-            ? narrativeHtml
-            : `<p class="dgs-prj-printout-day-empty">No day narrative.</p>`
-        }
-      </div>
+      ${metaHtml ? `<dl class="dgs-prj-printout-day-meta">${metaHtml}</dl>` : ""}
+      ${
+        noteBlocks
+          ? `<div class="dgs-prj-printout-day-block"><h3>Notes</h3>${noteBlocks}</div>`
+          : ""
+      }
       ${
         extrasHtml
           ? `<div class="dgs-prj-printout-day-block"><h3>Related notes</h3>${extrasHtml}</div>`
+          : ""
+      }
+      ${
+        !metaHtml && !noteBlocks && !extrasHtml
+          ? `<p class="dgs-prj-printout-day-empty">No FSR notes on this day.</p>`
           : ""
       }`;
   }
@@ -1157,14 +1182,15 @@
             state.printoutCache[key] = data;
             return data;
           });
-      const daysPromise = state.fsrDaysCache[key]
-        ? Promise.resolve(state.fsrDaysCache[key])
-        : fetchJson(`/api/projects/catalog/${encodeURIComponent(key)}/fsr-days`)
-            .then((data) => {
-              state.fsrDaysCache[key] = data;
-              return data;
-            })
-            .catch(() => ({ days: [] }));
+      // Always refresh FSR days so walkthrough notes show after submit.
+      const daysPromise = fetchJson(
+        `/api/projects/catalog/${encodeURIComponent(key)}/fsr-days`
+      )
+        .then((data) => {
+          state.fsrDaysCache[key] = data;
+          return data;
+        })
+        .catch(() => ({ days: [] }));
 
       const [data, daysPayload] = await Promise.all([printoutPromise, daysPromise]);
 
