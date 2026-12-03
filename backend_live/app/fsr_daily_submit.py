@@ -521,12 +521,29 @@ def _validate_issues(body: dict[str, Any]) -> None:
             body[hours_key] = None
 
 
+def _location_shape_ok(zone: str | None, bank: str | None, location: str | None) -> bool:
+    """Accept full ZBL, Bank+Location, or Location only (some floors skip zone)."""
+    z, b, loc = bool(zone), bool(bank), bool(location)
+    if z and b and loc:
+        return True
+    if (not z) and b and loc:
+        return True
+    if (not z) and (not b) and loc:
+        return True
+    return False
+
+
 def _validate_lines(
     body_lines: list[dict[str, Any]],
     planned: list[dict[str, Any]],
     *,
     require_filled: bool,
 ) -> list[dict[str, Any]]:
+    """Validate tech-entered lines.
+
+    ``require_filled`` is True only when **Project complete?** is checked.
+    Incomplete project days may submit blank or partial ZBL/Asset.
+    """
     by_id = {str(p["project_detail_id"]): p for p in planned}
     out: list[dict[str, Any]] = []
     for raw in body_lines or []:
@@ -540,11 +557,23 @@ def _validate_lines(
         bank = _s(raw.get("bank")) or None
         location = _s(raw.get("location")) or None
         asset_no = _s(raw.get("asset_no")) or None
+        # Soft shape check whenever any loc field is present (even if not required).
+        if (zone or bank or location) and not _location_shape_ok(zone, bank, location):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Location for {plan.get('serial_number') or did} must be "
+                    f"ZBL, Bank+Location, or Location only"
+                ),
+            )
         if require_filled:
-            if plan.get("need_zbl") and not (zone and bank and location):
+            if plan.get("need_zbl") and not _location_shape_ok(zone, bank, location):
                 raise HTTPException(
                     status_code=400,
-                    detail=f"ZBL required for {plan.get('serial_number') or did}",
+                    detail=(
+                        f"Location required for {plan.get('serial_number') or did} "
+                        f"(ZBL, Bank+Location, or Location only)"
+                    ),
                 )
             if plan.get("need_asset") and not asset_no:
                 raise HTTPException(
@@ -671,7 +700,7 @@ def submit_walkthrough(
     lines = _validate_lines(
         body.get("lines") or [],
         planned,
-        require_filled=True,
+        require_filled=project_complete,
     )
     discrepancies = _validate_discrepancies(
         body.get("discrepancies") or [], planned_ids

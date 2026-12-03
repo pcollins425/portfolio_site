@@ -1269,6 +1269,16 @@
     }
   }
 
+  function locationShapeOk(zone, bank, location) {
+    const z = Boolean(String(zone || "").trim());
+    const b = Boolean(String(bank || "").trim());
+    const loc = Boolean(String(location || "").trim());
+    if (z && b && loc) return true; // ZBL
+    if (!z && b && loc) return true; // Bank + Location
+    if (!z && !b && loc) return true; // Location only
+    return false;
+  }
+
   function validateFsrStep(step) {
     const form = state.fsrForm;
     if (step === 1) {
@@ -1289,13 +1299,24 @@
         return "Note who/what for software return.";
       }
     }
-    if (step === 2) {
+    if (step === 2 || step === 3) {
       const editable = state.fsrData.editable_lines || [];
+      const requireFilled = Boolean(form.project_complete);
       for (const plan of editable) {
         const line = form.lines.find((l) => l.project_detail_id === plan.project_detail_id) || {};
         const label = plan.serial_number || plan.project_detail_id;
-        if (plan.need_zbl && !(line.zone && line.bank && line.location)) {
-          return `Enter ZBL for ${label}.`;
+        const hasAnyLoc = Boolean(
+          String(line.zone || "").trim() ||
+          String(line.bank || "").trim() ||
+          String(line.location || "").trim()
+        );
+        if (hasAnyLoc && !locationShapeOk(line.zone, line.bank, line.location)) {
+          return `${label}: use ZBL, Bank+Location, or Location only.`;
+        }
+        // Hard require only when Project complete? is checked.
+        if (!requireFilled) continue;
+        if (plan.need_zbl && !locationShapeOk(line.zone, line.bank, line.location)) {
+          return `Enter location for ${label} (ZBL, Bank+Location, or Location only).`;
         }
         if (plan.need_asset && !String(line.asset_no || "").trim()) {
           return `Enter Asset # for ${label}.`;
@@ -1394,7 +1415,12 @@
         body.innerHTML = `<p class="dgs-fsr-empty">No ZBL or Asset fields needed for this project’s actions. Continue.</p>`;
         return;
       }
-      body.innerHTML = editable.map((ln) => {
+      const requireHint = form.project_complete
+        ? "Required because Project complete is checked."
+        : "Optional until Project complete is checked.";
+      body.innerHTML = `
+        <p class="dgs-fsr-empty">${esc(requireHint)} Location accepts ZBL, Bank+Location, or Location only.</p>
+        ${editable.map((ln) => {
         const cur = form.lines.find((l) => l.project_detail_id === ln.project_detail_id) || {};
         return `
           <article class="dgs-fsr-machine" data-detail="${esc(ln.project_detail_id)}">
@@ -1404,14 +1430,14 @@
             </div>
             ${ln.need_zbl ? `
               <div class="dgs-fsr-row dgs-fsr-row--3">
-                <div class="dgs-fsr-field"><label>Zone</label><input name="zone" autocomplete="off" value="${esc(cur.zone || "")}" /></div>
+                <div class="dgs-fsr-field"><label>Zone (optional)</label><input name="zone" autocomplete="off" value="${esc(cur.zone || "")}" /></div>
                 <div class="dgs-fsr-field"><label>Bank</label><input name="bank" autocomplete="off" value="${esc(cur.bank || "")}" /></div>
                 <div class="dgs-fsr-field"><label>Location</label><input name="location" autocomplete="off" value="${esc(cur.location || "")}" /></div>
               </div>` : ""}
             ${ln.need_asset ? `
               <div class="dgs-fsr-field"><label>Asset #</label><input name="asset_no" autocomplete="off" inputmode="text" value="${esc(cur.asset_no || "")}" /></div>` : ""}
           </article>`;
-      }).join("");
+      }).join("")}`;
       return;
     }
 
