@@ -9060,3 +9060,244 @@ body.dgs-truck-inventory-v2 .dgs-v2-metrics {
     padding-right: 0.15rem;
   }
 }
+
+/* --- FSR daily submit walkthrough overlay --- */
+.dgs-fsr-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1300;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0) env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0);
+  background: rgba(8, 12, 18, 0.72);
+}
+
+.dgs-fsr-overlay[hidden] {
+  display: none;
+}
+
+.dgs-fsr-overlay-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(720px, 100%);
+  height: 100%;
+  max-height: 100%;
+  background: var(--dgs-v2-bg, #0f141b);
+  color: var(--dgs-v2-text, #e8eef6);
+  border-left: 1px solid var(--dgs-v2-border, #243041);
+  border-right: 1px solid var(--dgs-v2-border, #243041);
+}
+
+@media (min-width: 900px) {
+  .dgs-fsr-overlay {
+    align-items: center;
+    padding: 24px;
+  }
+
+  .dgs-fsr-overlay-panel {
+    height: min(920px, 100%);
+    border-radius: 16px;
+    border: 1px solid var(--dgs-v2-border, #243041);
+    overflow: hidden;
+  }
+}
+
+.dgs-fsr-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--dgs-v2-border, #243041);
+  background: var(--dgs-v2-card-head, #151c26);
+}
+
+.dgs-fsr-head h2 {
+  margin: 2px 0 4px;
+  font-size: 1.15rem;
+}
+
+.dgs-fsr-steps {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--dgs-v2-border, #243041);
+  overflow-x: auto;
+}
+
+.dgs-fsr-step {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dgs-v2-text-muted, #9aabbd);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 8px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.dgs-fsr-step.active {
+  color: var(--dgs-v2-heading, #fff);
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--dgs-v2-border, #243041);
+}
+
+.dgs-fsr-step.done {
+  color: var(--dgs-v2-text, #e8eef6);
+}
+
+.dgs-fsr-body {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  padding: 14px 16px 24px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.dgs-fsr-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0));
+  border-top: 1px solid var(--dgs-v2-border, #243041);
+  background: var(--dgs-v2-card-head, #151c26);
+}
+
+.dgs-fsr-foot-spacer {
+  flex: 1;
+}
+
+.dgs-fsr-error {
+  margin: 0;
+  padding: 8px 16px 12px;
+  color: #ff8f8f;
+  font-size: 0.9rem;
+}
+
+.dgs-fsr-error[hidden] {
+  display: none;
+}
+
+.dgs-fsr-section {
+  margin-bottom: 18px;
+}
+
+.dgs-fsr-section h3 {
+  margin: 0 0 10px;
+  font-size: 0.95rem;
+}
+
+.dgs-fsr-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.dgs-fsr-field label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--dgs-v2-text-muted, #9aabbd);
+}
+
+.dgs-fsr-field input,
+.dgs-fsr-field textarea,
+.dgs-fsr-field select {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--dgs-v2-border, #243041);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  color: inherit;
+  font: inherit;
+  padding: 12px 12px;
+  min-height: 44px;
+}
+
+.dgs-fsr-field textarea {
+  min-height: 88px;
+  resize: vertical;
+}
+
+.dgs-fsr-row {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+@media (min-width: 720px) {
+  .dgs-fsr-row--2 {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .dgs-fsr-row--3 {
+    grid-template-columns: 1fr 1fr 1fr;
+  }
+}
+
+.dgs-fsr-issue {
+  border: 1px solid var(--dgs-v2-border, #243041);
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 10px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.dgs-fsr-issue .dgs-fsr-hours {
+  margin-top: 8px;
+}
+
+.dgs-fsr-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 10px 0;
+  font-size: 0.95rem;
+}
+
+.dgs-fsr-check input {
+  margin-top: 3px;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
+
+.dgs-fsr-machine {
+  border: 1px solid var(--dgs-v2-border, #243041);
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 12px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.dgs-fsr-machine-id {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 10px;
+}
+
+.dgs-fsr-machine-id strong {
+  font-size: 0.98rem;
+}
+
+.dgs-fsr-machine-id span {
+  font-size: 0.82rem;
+  color: var(--dgs-v2-text-muted, #9aabbd);
+}
+
+.dgs-fsr-empty {
+  color: var(--dgs-v2-text-muted, #9aabbd);
+  font-size: 0.92rem;
+}
+
+.dgs-fsr-disc {
+  border: 1px solid var(--dgs-v2-border, #243041);
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 10px;
+}

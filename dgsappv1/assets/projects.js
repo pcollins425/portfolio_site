@@ -46,6 +46,13 @@
     fsrDays: [],
     printoutSheet: "printout",
     phoneDetailOpen: false,
+
+    // FSR walkthrough
+    fsrOpen: false,
+    fsrImsId: null,
+    fsrStep: 1,
+    fsrData: null,
+    fsrForm: null,
   };
 
   const els = {};
@@ -65,6 +72,8 @@
     "printout-sheets", "printout-pane", "printout-day-pane",
     "printout-table", "printout-list", "printout-line-backdrop", "printout-line-sheet",
     "printout-line-title", "printout-line-body", "printout-line-close",
+    "fsr-overlay", "fsr-title", "fsr-meta", "fsr-close", "fsr-steps", "fsr-body",
+    "fsr-back", "fsr-next", "fsr-error",
   ];
 
   function isCompact() {
@@ -523,25 +532,40 @@
     return `Open printout (${n} line${n === 1 ? "" : "s"})`;
   }
 
+  function canSubmitFsr(p) {
+    const ladder = resolveFsrLadder(p);
+    return ladder === "scheduled" || ladder === "in_progress" || ladder === "submitted_pending" || !ladder;
+  }
+
   function openCalDrawer(p) {
     els["cal-detail-title"].textContent = projectLabel(p);
 
     let html = "";
     const ladderBadge = fsrLadderBadge(p);
-    if (p.matching_catalog) {
-      const ref = p.matching_catalog.reference_key;
-      const lineCount = p.matching_catalog.line_count || 0;
-      const openPrintout = lineCount > 0;
-      html += `
-        <div class="dgs-prj-drawer-cta">
-          ${ladderBadge}
+    const showFsr = canSubmitFsr(p) && p.reference_key;
+    if (showFsr || p.matching_catalog) {
+      html += `<div class="dgs-prj-drawer-cta">`;
+      html += ladderBadge || "";
+      if (showFsr) {
+        html += `
           <button type="button" class="dgs-v2-btn dgs-v2-btn--primary"
+            data-open-fsr="${esc(p.reference_key)}">
+            Submit FSR
+          </button>`;
+      }
+      if (p.matching_catalog) {
+        const ref = p.matching_catalog.reference_key;
+        const lineCount = p.matching_catalog.line_count || 0;
+        const openPrintout = lineCount > 0;
+        html += `
+          <button type="button" class="dgs-v2-btn${showFsr ? "" : " dgs-v2-btn--primary"}"
             data-open-catalog="${esc(ref)}"
             data-open-printout="${openPrintout ? "1" : "0"}">
             ${esc(catalogOpenLabel(p.matching_catalog))}
-          </button>
-        </div>`;
-      if (p.matching_catalog.notes) {
+          </button>`;
+      }
+      html += `</div>`;
+      if (p.matching_catalog && p.matching_catalog.notes) {
         html += `<div class="dgs-v2-section-label">Catalog notation</div>`;
         html += `<div class="dgs-prj-notation">${esc(p.matching_catalog.notes)}</div>`;
       }
@@ -568,6 +592,14 @@
     }
 
     els["cal-detail-body"].innerHTML = html;
+    const fsrBtn = els["cal-detail-body"].querySelector("[data-open-fsr]");
+    if (fsrBtn) {
+      fsrBtn.addEventListener("click", () => {
+        const imsId = fsrBtn.dataset.openFsr;
+        closeCalDrawer();
+        openFsrWalkthrough(imsId);
+      });
+    }
     const openBtn = els["cal-detail-body"].querySelector("[data-open-catalog]");
     if (openBtn) {
       openBtn.addEventListener("click", () => {
@@ -1131,6 +1163,511 @@
     document.body.classList.remove("projects-printout-open");
   }
 
+  /* ================= FSR walkthrough ================= */
+
+  function fsrShowError(msg) {
+    if (!els["fsr-error"]) return;
+    els["fsr-error"].hidden = !msg;
+    els["fsr-error"].textContent = msg || "";
+  }
+
+  function blankFsrForm(data) {
+    const day = data.day || {};
+    const lines = (data.editable_lines || []).map((ln) => ({
+      project_detail_id: ln.project_detail_id,
+      zone: ln.zone || "",
+      bank: ln.bank || "",
+      location: ln.location || "",
+      asset_no: ln.asset_no || "",
+    }));
+    return {
+      work_date: day.work_date || new Date().toISOString().slice(0, 10),
+      time_in: day.time_in || "",
+      time_out: day.time_out || "",
+      hardware_issues: day.hardware_issues || "",
+      hardware_hours: day.hardware_hours ?? "",
+      software_issues: day.software_issues || "",
+      software_hours: day.software_hours ?? "",
+      operations_prep_issues: day.operations_prep_issues || "",
+      operations_prep_hours: day.operations_prep_hours ?? "",
+      casino_delay_issues: day.casino_delay_issues || "",
+      casino_delay_hours: day.casino_delay_hours ?? "",
+      project_issues: day.project_issues || "",
+      project_issue_hours: day.project_issue_hours ?? "",
+      comments: day.comments || "",
+      software_return: Boolean(day.software_return),
+      software_return_note: day.software_return_note || "",
+      project_complete: Boolean(day.project_complete),
+      lines,
+      discrepancies: (data.discrepancies || []).map((d) => ({
+        change_type: d.change_type,
+        project_detail_id: d.project_detail_id || "",
+        related_detail_id: d.related_detail_id || "",
+        before: d.before || null,
+        after: d.after || null,
+        note: d.note || "",
+      })),
+      any_change: (data.discrepancies || []).length > 0,
+    };
+  }
+
+  function syncFsrFormFromDom() {
+    const form = state.fsrForm;
+    if (!form || !els["fsr-body"]) return;
+    const root = els["fsr-body"];
+    const val = (name) => {
+      const el = root.querySelector(`[name="${name}"]`);
+      if (!el) return undefined;
+      if (el.type === "checkbox") return el.checked;
+      return el.value;
+    };
+    [
+      "work_date", "time_in", "time_out",
+      "hardware_issues", "hardware_hours",
+      "software_issues", "software_hours",
+      "operations_prep_issues", "operations_prep_hours",
+      "casino_delay_issues", "casino_delay_hours",
+      "project_issues", "project_issue_hours",
+      "comments", "software_return_note",
+    ].forEach((k) => {
+      const v = val(k);
+      if (v !== undefined) form[k] = v;
+    });
+    const soft = root.querySelector('[name="software_return"]');
+    if (soft) form.software_return = soft.checked;
+    const done = root.querySelector('[name="project_complete"]');
+    if (done) form.project_complete = done.checked;
+    const any = root.querySelector('[name="any_change"]');
+    if (any) form.any_change = any.checked;
+
+    root.querySelectorAll(".dgs-fsr-machine[data-detail]").forEach((card) => {
+      const id = card.dataset.detail;
+      let line = form.lines.find((l) => l.project_detail_id === id);
+      if (!line) {
+        line = { project_detail_id: id, zone: "", bank: "", location: "", asset_no: "" };
+        form.lines.push(line);
+      }
+      ["zone", "bank", "location", "asset_no"].forEach((k) => {
+        const el = card.querySelector(`[name="${k}"]`);
+        if (el) line[k] = el.value;
+      });
+    });
+
+    const discWrap = root.querySelector("#fsr-disc-list");
+    if (discWrap) {
+      form.discrepancies = [];
+      discWrap.querySelectorAll(".dgs-fsr-disc").forEach((node) => {
+        form.discrepancies.push({
+          change_type: node.querySelector('[name="change_type"]')?.value || "",
+          project_detail_id: node.querySelector('[name="project_detail_id"]')?.value || "",
+          related_detail_id: node.querySelector('[name="related_detail_id"]')?.value || "",
+          note: node.querySelector('[name="note"]')?.value || "",
+          before: null,
+          after: null,
+        });
+      });
+    }
+  }
+
+  function validateFsrStep(step) {
+    const form = state.fsrForm;
+    if (step === 1) {
+      if (!form.time_in || !form.time_out) return "Time In and Time Out are required.";
+      const pairs = [
+        ["hardware_issues", "hardware_hours", "Hardware"],
+        ["software_issues", "software_hours", "Software"],
+        ["operations_prep_issues", "operations_prep_hours", "Operations Prep"],
+        ["casino_delay_issues", "casino_delay_hours", "Casino delays"],
+        ["project_issues", "project_issue_hours", "Project"],
+      ];
+      for (const [textKey, hoursKey, label] of pairs) {
+        if (String(form[textKey] || "").trim() && (form[hoursKey] === "" || form[hoursKey] == null)) {
+          return `${label} hours required when that issue has text.`;
+        }
+      }
+      if (form.software_return && !String(form.software_return_note || "").trim()) {
+        return "Note who/what for software return.";
+      }
+    }
+    if (step === 2) {
+      const editable = state.fsrData.editable_lines || [];
+      for (const plan of editable) {
+        const line = form.lines.find((l) => l.project_detail_id === plan.project_detail_id) || {};
+        const label = plan.serial_number || plan.project_detail_id;
+        if (plan.need_zbl && !(line.zone && line.bank && line.location)) {
+          return `Enter ZBL for ${label}.`;
+        }
+        if (plan.need_asset && !String(line.asset_no || "").trim()) {
+          return `Enter Asset # for ${label}.`;
+        }
+      }
+    }
+    if (step === 3 && form.any_change) {
+      for (const d of form.discrepancies) {
+        if (!d.change_type) return "Each change needs a type.";
+        if (d.change_type === "did_not_happen" && !String(d.note || "").trim()) {
+          return "Note required when a line did not happen.";
+        }
+        if (d.change_type === "theme_swap" && !(d.project_detail_id && d.related_detail_id)) {
+          return "Theme swap needs both machines.";
+        }
+        if (!d.project_detail_id && d.change_type !== "theme_swap") {
+          return "Pick a machine for each change.";
+        }
+      }
+    }
+    return "";
+  }
+
+  function renderFsrStepTabs() {
+    els["fsr-steps"].querySelectorAll(".dgs-fsr-step").forEach((btn) => {
+      const n = Number(btn.dataset.step);
+      btn.classList.toggle("active", n === state.fsrStep);
+      btn.classList.toggle("done", n < state.fsrStep);
+    });
+    els["fsr-back"].hidden = state.fsrStep <= 1;
+    els["fsr-next"].textContent = state.fsrStep >= 3 ? "Submit FSR" : "Continue";
+  }
+
+  function machineOptionsHtml(selected) {
+    const lines = state.fsrData.lines || [];
+    return lines.map((ln) => {
+      const id = ln.project_detail_id;
+      const label = `${ln.serial_number || "—"} · ${ln.theme_name || "theme?"} · ${ln.action_type || ""}`;
+      return `<option value="${esc(id)}"${id === selected ? " selected" : ""}>${esc(label)}</option>`;
+    }).join("");
+  }
+
+  function renderFsrStep() {
+    const data = state.fsrData;
+    const form = state.fsrForm;
+    const body = els["fsr-body"];
+    fsrShowError("");
+    renderFsrStepTabs();
+
+    if (state.fsrStep === 1) {
+      const buckets = data.issue_buckets || [];
+      body.innerHTML = `
+        <div class="dgs-fsr-section">
+          <h3>When</h3>
+          <div class="dgs-fsr-row dgs-fsr-row--3">
+            <div class="dgs-fsr-field"><label>Work date</label><input type="date" name="work_date" value="${esc(form.work_date)}" /></div>
+            <div class="dgs-fsr-field"><label>Time In</label><input type="time" name="time_in" value="${esc(String(form.time_in || "").slice(0, 5))}" required /></div>
+            <div class="dgs-fsr-field"><label>Time Out</label><input type="time" name="time_out" value="${esc(String(form.time_out || "").slice(0, 5))}" required /></div>
+          </div>
+        </div>
+        <div class="dgs-fsr-section">
+          <h3>What happened</h3>
+          ${buckets.map((b) => `
+            <div class="dgs-fsr-issue">
+              <div class="dgs-fsr-field">
+                <label>${esc(b.label)}</label>
+                <textarea name="${esc(b.key)}" rows="3">${esc(form[b.key] || "")}</textarea>
+              </div>
+              ${b.hours_key ? `
+                <div class="dgs-fsr-field dgs-fsr-hours">
+                  <label>Man Hours?</label>
+                  <input type="number" name="${esc(b.hours_key)}" min="0" step="0.25" inputmode="decimal" value="${esc(form[b.hours_key] ?? "")}" />
+                </div>` : ""}
+            </div>`).join("")}
+        </div>
+        <div class="dgs-fsr-section">
+          <label class="dgs-fsr-check">
+            <input type="checkbox" name="software_return" ${form.software_return ? "checked" : ""} />
+            <span>Any software received to be brought back to the office?</span>
+          </label>
+          <div class="dgs-fsr-field">
+            <label>Software return note</label>
+            <input type="text" name="software_return_note" value="${esc(form.software_return_note)}" placeholder="Who / what" />
+          </div>
+          <label class="dgs-fsr-check">
+            <input type="checkbox" name="project_complete" ${form.project_complete ? "checked" : ""} />
+            <span>Project complete?</span>
+          </label>
+        </div>`;
+      return;
+    }
+
+    if (state.fsrStep === 2) {
+      const editable = data.editable_lines || [];
+      if (!editable.length) {
+        body.innerHTML = `<p class="dgs-fsr-empty">No ZBL or Asset fields needed for this project’s actions. Continue.</p>`;
+        return;
+      }
+      body.innerHTML = editable.map((ln) => {
+        const cur = form.lines.find((l) => l.project_detail_id === ln.project_detail_id) || {};
+        return `
+          <article class="dgs-fsr-machine" data-detail="${esc(ln.project_detail_id)}">
+            <div class="dgs-fsr-machine-id">
+              <strong>${esc(ln.serial_number || "Serial TBD")} · ${esc(ln.action_name || ln.action_type || "")}</strong>
+              <span>${esc([ln.vendor_name, ln.cabinet_name, ln.theme_name].filter(Boolean).join(" · ") || "—")}</span>
+            </div>
+            ${ln.need_zbl ? `
+              <div class="dgs-fsr-row dgs-fsr-row--3">
+                <div class="dgs-fsr-field"><label>Zone</label><input name="zone" autocomplete="off" value="${esc(cur.zone || "")}" /></div>
+                <div class="dgs-fsr-field"><label>Bank</label><input name="bank" autocomplete="off" value="${esc(cur.bank || "")}" /></div>
+                <div class="dgs-fsr-field"><label>Location</label><input name="location" autocomplete="off" value="${esc(cur.location || "")}" /></div>
+              </div>` : ""}
+            ${ln.need_asset ? `
+              <div class="dgs-fsr-field"><label>Asset #</label><input name="asset_no" autocomplete="off" inputmode="text" value="${esc(cur.asset_no || "")}" /></div>` : ""}
+          </article>`;
+      }).join("");
+      return;
+    }
+
+    // Step 3
+    const discs = form.discrepancies || [];
+    body.innerHTML = `
+      <div class="dgs-fsr-section">
+        <label class="dgs-fsr-check">
+          <input type="checkbox" name="any_change" ${form.any_change ? "checked" : ""} />
+          <span>Any change from the original plan?</span>
+        </label>
+      </div>
+      <div id="fsr-disc-panel" ${form.any_change ? "" : "hidden"}>
+        <div id="fsr-disc-list">
+          ${discs.map((d, i) => fsrDiscCardHtml(d, i)).join("")}
+        </div>
+        <button type="button" class="dgs-v2-btn" id="fsr-add-disc">Add change</button>
+      </div>`;
+    const any = body.querySelector('[name="any_change"]');
+    any?.addEventListener("change", () => {
+      syncFsrFormFromDom();
+      renderFsrStep();
+    });
+    body.querySelector("#fsr-add-disc")?.addEventListener("click", () => {
+      syncFsrFormFromDom();
+      state.fsrForm.discrepancies.push({
+        change_type: "denom_par",
+        project_detail_id: "",
+        related_detail_id: "",
+        note: "",
+        before: null,
+        after: null,
+      });
+      state.fsrForm.any_change = true;
+      renderFsrStep();
+    });
+    body.querySelectorAll("[data-remove-disc]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        syncFsrFormFromDom();
+        const idx = Number(btn.dataset.removeDisc);
+        state.fsrForm.discrepancies.splice(idx, 1);
+        renderFsrStep();
+      });
+    });
+  }
+
+  function fsrDiscCardHtml(d, i) {
+    const lines = state.fsrData.lines || [];
+    const plan = lines.find((l) => l.project_detail_id === d.project_detail_id);
+    const beforeHint = plan?.plan
+      ? `Plan: Z${plan.plan.zone || "—"}/B${plan.plan.bank || "—"}/L${plan.plan.location || "—"} · ${plan.plan.theme_name || "theme?"} · denom ${plan.plan.denom ?? "—"} · par ${plan.plan.par ?? "—"}`
+      : "";
+    return `
+      <div class="dgs-fsr-disc" data-disc="${i}">
+        <div class="dgs-fsr-field">
+          <label>Change type</label>
+          <select name="change_type">
+            <option value="denom_par"${d.change_type === "denom_par" ? " selected" : ""}>Par / denom</option>
+            <option value="location"${d.change_type === "location" ? " selected" : ""}>Location (ZBL)</option>
+            <option value="theme_swap"${d.change_type === "theme_swap" ? " selected" : ""}>Theme ↔ serial swap</option>
+            <option value="move_asset"${d.change_type === "move_asset" ? " selected" : ""}>MOVE changed asset #</option>
+            <option value="did_not_happen"${d.change_type === "did_not_happen" ? " selected" : ""}>Didn’t happen / deferred</option>
+          </select>
+        </div>
+        <div class="dgs-fsr-field">
+          <label>Machine</label>
+          <select name="project_detail_id">
+            <option value="">Select…</option>
+            ${machineOptionsHtml(d.project_detail_id)}
+          </select>
+        </div>
+        <div class="dgs-fsr-field">
+          <label>Related machine (theme swap)</label>
+          <select name="related_detail_id">
+            <option value="">—</option>
+            ${machineOptionsHtml(d.related_detail_id)}
+          </select>
+        </div>
+        ${beforeHint ? `<p class="dgs-fsr-empty">${esc(beforeHint)}</p>` : ""}
+        <div class="dgs-fsr-field">
+          <label>Note / after</label>
+          <textarea name="note" rows="3">${esc(d.note || "")}</textarea>
+        </div>
+        <button type="button" class="dgs-v2-btn" data-remove-disc="${i}">Remove</button>
+      </div>`;
+  }
+
+  async function openFsrWalkthrough(imsId) {
+    if (!els["fsr-overlay"]) return;
+    fsrShowError("");
+    state.fsrImsId = imsId;
+    state.fsrStep = 1;
+    state.fsrOpen = true;
+    els["fsr-overlay"].hidden = false;
+    els["fsr-title"].textContent = "Submit FSR";
+    els["fsr-meta"].textContent = "Loading…";
+    els["fsr-body"].innerHTML = `<p class="dgs-fsr-empty">Loading project…</p>`;
+    try {
+      const data = await fetchJson(`/api/projects/ims/${encodeURIComponent(imsId)}/fsr-submit`);
+      state.fsrData = data;
+      state.fsrForm = blankFsrForm(data);
+      const ims = data.ims || {};
+      els["fsr-title"].textContent = `FSR · ${ims.project_number || imsId}`;
+      els["fsr-meta"].textContent = [ims.casino_name, ims.description, `Day ${data.day?.day_number || 1}`]
+        .filter(Boolean)
+        .join(" · ");
+      renderFsrStep();
+    } catch (err) {
+      fsrShowError(err.message || String(err));
+      els["fsr-body"].innerHTML = `<p class="dgs-fsr-empty">Could not load walkthrough.</p>`;
+    }
+  }
+
+  function closeFsrWalkthrough() {
+    state.fsrOpen = false;
+    state.fsrImsId = null;
+    state.fsrData = null;
+    state.fsrForm = null;
+    state.fsrStep = 1;
+    if (els["fsr-overlay"]) els["fsr-overlay"].hidden = true;
+    fsrShowError("");
+  }
+
+  function buildFsrDiscrepancyPayload() {
+    const form = state.fsrForm;
+    if (!form.any_change) return [];
+    const byId = Object.fromEntries((state.fsrData.lines || []).map((l) => [l.project_detail_id, l]));
+    return (form.discrepancies || []).map((d) => {
+      const plan = byId[d.project_detail_id];
+      const related = byId[d.related_detail_id];
+      const before = plan?.plan
+        ? {
+            zone: plan.plan.zone,
+            bank: plan.plan.bank,
+            location: plan.plan.location,
+            denom: plan.plan.denom,
+            par: plan.plan.par,
+            theme_id: plan.plan.theme_id,
+            theme_name: plan.plan.theme_name,
+            serial_number: plan.serial_number,
+          }
+        : null;
+      let after = { note: d.note || null };
+      if (d.change_type === "theme_swap") {
+        after = {
+          note: d.note || null,
+          from_serial: plan?.serial_number || null,
+          from_theme: plan?.theme_name || null,
+          to_serial: related?.serial_number || null,
+          to_theme: related?.theme_name || null,
+        };
+      }
+      if (d.change_type === "location") {
+        const line = form.lines.find((l) => l.project_detail_id === d.project_detail_id);
+        after = {
+          note: d.note || null,
+          zone: line?.zone || null,
+          bank: line?.bank || null,
+          location: line?.location || null,
+        };
+      }
+      if (d.change_type === "move_asset") {
+        const line = form.lines.find((l) => l.project_detail_id === d.project_detail_id);
+        after = { note: d.note || null, asset_no: line?.asset_no || null };
+      }
+      return {
+        change_type: d.change_type,
+        project_detail_id: d.project_detail_id || null,
+        related_detail_id: d.related_detail_id || null,
+        before,
+        after,
+        note: d.note || null,
+      };
+    });
+  }
+
+  async function submitFsrWalkthrough() {
+    syncFsrFormFromDom();
+    const err = validateFsrStep(3);
+    if (err) {
+      fsrShowError(err);
+      return;
+    }
+    const form = state.fsrForm;
+    const payload = {
+      day_number: state.fsrData?.day?.day_number || null,
+      work_date: form.work_date || null,
+      time_in: form.time_in,
+      time_out: form.time_out,
+      hardware_issues: form.hardware_issues || null,
+      hardware_hours: form.hardware_issues ? Number(form.hardware_hours) : null,
+      software_issues: form.software_issues || null,
+      software_hours: form.software_issues ? Number(form.software_hours) : null,
+      operations_prep_issues: form.operations_prep_issues || null,
+      operations_prep_hours: form.operations_prep_issues ? Number(form.operations_prep_hours) : null,
+      casino_delay_issues: form.casino_delay_issues || null,
+      casino_delay_hours: form.casino_delay_issues ? Number(form.casino_delay_hours) : null,
+      project_issues: form.project_issues || null,
+      project_issue_hours: form.project_issues ? Number(form.project_issue_hours) : null,
+      comments: form.comments || null,
+      software_return: Boolean(form.software_return),
+      software_return_note: form.software_return_note || null,
+      project_complete: Boolean(form.project_complete),
+      lines: form.lines,
+      discrepancies: buildFsrDiscrepancyPayload(),
+    };
+    els["fsr-next"].disabled = true;
+    try {
+      const headers = {
+        ...(window.DGSAuth ? DGSAuth.authHeaders() : {}),
+        "Content-Type": "application/json",
+      };
+      const res = await fetch(
+        `${apiBase()}/api/projects/ims/${encodeURIComponent(state.fsrImsId)}/fsr-submit`,
+        { method: "POST", headers, body: JSON.stringify(payload) }
+      );
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = body.detail || body.message || res.statusText;
+        throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+      }
+      closeFsrWalkthrough();
+      // Refresh calendar so ladder updates.
+      state.loadedMonths.clear();
+      await loadCalendarMonths();
+      renderCalendar();
+      renderCalList();
+    } catch (e) {
+      fsrShowError(e.message || String(e));
+    } finally {
+      els["fsr-next"].disabled = false;
+    }
+  }
+
+  async function fsrNext() {
+    syncFsrFormFromDom();
+    const err = validateFsrStep(state.fsrStep);
+    if (err) {
+      fsrShowError(err);
+      return;
+    }
+    if (state.fsrStep >= 3) {
+      await submitFsrWalkthrough();
+      return;
+    }
+    state.fsrStep += 1;
+    renderFsrStep();
+  }
+
+  function fsrBack() {
+    syncFsrFormFromDom();
+    if (state.fsrStep <= 1) return;
+    state.fsrStep -= 1;
+    renderFsrStep();
+  }
+
   /* ================= init ================= */
 
   function bindEvents() {
@@ -1156,6 +1693,9 @@
     });
     els["cal-detail-close"].addEventListener("click", closeCalDrawer);
     els["cal-detail-backdrop"].addEventListener("click", closeCalDrawer);
+    els["fsr-close"]?.addEventListener("click", closeFsrWalkthrough);
+    els["fsr-back"]?.addEventListener("click", fsrBack);
+    els["fsr-next"]?.addEventListener("click", () => { fsrNext(); });
 
     const runImsSearch = () => {
       if (!els["ims-search"]) return;
@@ -1239,7 +1779,8 @@
 
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape") return;
-      if (document.body.classList.contains("projects-printout-line-open")) closePrintoutLine();
+      if (state.fsrOpen) closeFsrWalkthrough();
+      else if (document.body.classList.contains("projects-printout-line-open")) closePrintoutLine();
       else if (!els["printout-overlay"].hidden) closePrintout();
       else if (state.phoneDetailOpen) closePhoneDetail();
       else closeCalDrawer();

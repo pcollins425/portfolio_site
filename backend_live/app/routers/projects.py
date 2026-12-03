@@ -9,6 +9,7 @@ Read-only v1 (2026-07-09 plan):
   - GET /api/projects/catalog/{ref}     — header + per-action line summary
   - GET /api/projects/catalog/{ref}/printout — projects.project_printout rows
   - GET /api/projects/catalog/{ref}/fsr-days — filled projects.fsr_day (+ notes)
+  - GET/POST /api/projects/ims/{ims_id}/fsr-submit — tech walkthrough (2026-12-03)
 """
 
 from __future__ import annotations
@@ -20,9 +21,11 @@ from decimal import Decimal
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from app import mssql
 from app import dgs_projects_permissions as perms
+from app import fsr_daily_submit as fsr_submit
 from app.auth_deps import require_demo_user
 from app import dgs_org_access as org
 from app.casino_scope import (
@@ -215,6 +218,30 @@ def _reject_hidden_catalog(user: dict[str, Any] | None, catalog_key: str) -> Non
     )
     if not rows:
         raise HTTPException(status_code=404, detail=f"project not found: {catalog_key!r}")
+
+
+def _reject_hidden_ims(user: dict[str, Any] | None, ims_id: str) -> None:
+    """Tech-scoped users only see IMS they are named on (or house-routed)."""
+    employee_id = assigned_employee_id(user)
+    if not employee_id:
+        return
+    scope_sql, scope_params = _house_or_named(
+        user,
+        "c",
+        ["ims.lead_tech", "ims.assistant_techs"],
+    )
+    rows = _query(
+        f"""
+        SELECT ims.reference_key
+        FROM projects.ims AS ims
+        LEFT JOIN clients.casinos AS c ON c.reference_key = ims.casino_id
+        WHERE ims.reference_key = %s
+        {scope_sql}
+        """,
+        (ims_id, *scope_params),
+    )
+    if not rows:
+        raise HTTPException(status_code=404, detail=f"IMS not found: {ims_id!r}")
 
 
 def _json_value(v: Any):
@@ -1219,3 +1246,83 @@ def catalog_fsr_days(
         )
 
     return {"reference_key": key, "ims_id": ims_id, "days": days_out}
+
+
+class FsrSubmitLineBody(BaseModel):
+    project_detail_id: str = Field(min_length=1)
+    zone: str | None = None
+    bank: str | None = None
+    location: str | None = None
+    asset_no: str | None = None
+
+
+class FsrDiscrepancyBody(BaseModel):
+    change_type: str = Field(min_length=1)
+    project_detail_id: str | None = None
+    related_detail_id: str | None = None
+    before: Any = None
+    after: Any = None
+    note: str | None = None
+
+
+class FsrSubmitBody(BaseModel):
+    day_number: int | None = None
+    work_date: str | None = None
+    time_in: str
+    time_out: str
+    hardware_issues: str | None = None
+    hardware_hours: float | None = None
+    software_issues: str | None = None
+    software_hours: float | None = None
+    operations_prep_issues: str | None = None
+    operations_prep_hours: float | None = None
+    casino_delay_issues: str | None = None
+    casino_delay_hours: float | None = None
+    project_issues: str | None = None
+    project_issue_hours: float | None = None
+    comments: str | None = None
+    software_return: bool = False
+    software_return_note: str | None = None
+    project_complete: bool = False
+    lines: list[FsrSubmitLineBody] = Field(default_factory=list)
+    discrepancies: list[FsrDiscrepancyBody] = Field(default_factory=list)
+
+
+@router.get("/ims/{ims_id}/fsr-submit")
+def fsr_submit_get(
+    ims_id: str,
+    user: Annotated[dict[str, Any] | None, Depends(require_demo_user)] = None,
+):
+    """Load the guided FSR walkthrough for one IMS project-day."""
+    _assert_calendar(user)
+    key = ims_id.strip()
+    if not key:
+        raise HTTPException(status_code=400, detail="ims_id is required")
+    _reject_hidden_ims(user, key)
+    try:
+        return fsr_submit.get_walkthrough(key)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"database error: {exc}") from exc
+
+
+@router.post("/ims/{ims_id}/fsr-submit")
+def fsr_submit_post(
+    ims_id: str,
+    body: FsrSubmitBody,
+    user: Annotated[dict[str, Any] | None, Depends(require_demo_user)] = None,
+):
+    """Submit one FSR project-day (narrative + ZBL/Asset + discrepancies)."""
+    _assert_calendar(user)
+    key = ims_id.strip()
+    if not key:
+        raise HTTPException(status_code=400, detail="ims_id is required")
+    _reject_hidden_ims(user, key)
+    payload = body.model_dump()
+    try:
+        return fsr_submit.submit_walkthrough(key, payload, user=user)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"database error: {exc}") from exc
