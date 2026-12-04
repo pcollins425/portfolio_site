@@ -4562,6 +4562,12 @@ body.dgs-software-vault-v2 .dgs-v2-layout-dialog-actions {
   border-color: rgba(167, 139, 250, 0.3);
   color: #c4b5fd;
 }
+.dgs-prj-cal-chip--canceled {
+  /* Darker red — noted, not alerting */
+  background: rgba(90, 35, 35, 0.38);
+  border-color: rgba(120, 55, 55, 0.42);
+  color: #c49a9a;
+}
 
 .dgs-prj-cal-more {
   font-size: 10px;
@@ -4688,6 +4694,12 @@ body.dgs-projects-v2 .dgs-prj-ims-split .dgs-v2-list-panel {
   background: rgba(167, 139, 250, 0.16);
   border-color: rgba(167, 139, 250, 0.35);
   color: #c4b5fd;
+}
+.dgs-prj-badge--canceled {
+  /* Darker red — noted, not alerting */
+  background: rgba(90, 35, 35, 0.42);
+  border-color: rgba(120, 55, 55, 0.48);
+  color: #c49a9a;
 }
 
 /* --- Calendar drawer (dark restyle of dgs.css drawer) --- */

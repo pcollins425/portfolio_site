@@ -603,6 +603,7 @@
           submitted_pending: "Submitted",
           completed: "Completed",
           paused: "Paused",
+          canceled: "Canceled",
         };
         const badge = ladderLabels[ladder]
           ? `<span class="dgs-prj-badge dgs-prj-badge--${esc(ladder)}">${esc(ladderLabels[ladder])}</span>`

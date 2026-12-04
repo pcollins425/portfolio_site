@@ -189,6 +189,7 @@
     submitted_pending: "Submitted",
     completed: "Completed",
     paused: "Paused",
+    canceled: "Canceled",
   };
 
   function resolveFsrLadder(p) {

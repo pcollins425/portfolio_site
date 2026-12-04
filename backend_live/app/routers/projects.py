@@ -295,12 +295,16 @@ def _fsr_ladder_for_project(
     Model of reality: ``fsr_day`` rows exist only after a project has started
     (no future-project shells). Badge rules:
 
+    - Canceled: IMS ``status`` is Canceled (noted chip; not FSR-driven).
     - Paused / Submitted / Completed: ``fsr_day`` (+ pause / catalog confirm).
     - Scheduled: **project detail lines** exist and the project has **not**
       started yet. ``fsr_day`` never drives Scheduled.
     - In progress: project has started and the latest due ``fsr_day`` is
       incomplete/blank (or no day row yet on/after start).
     """
+    if str(ims_status or "").strip().lower() in {"canceled", "cancelled"}:
+        return "canceled"
+
     if pause_until and pause_until >= today:
         return "paused"
 
