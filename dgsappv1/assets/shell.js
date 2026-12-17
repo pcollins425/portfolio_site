@@ -130,8 +130,7 @@
       ],
     },
     {
-      // Sales pipeline home (2026-12-17). Goals + Deals + Workbench here;
-      // Deal Calculator lands later — do not bury calc in Workbench.
+      // Sales pipeline home (2026-12-17). Goals + Deal Calculator + Deals + Workbench.
       id: "sales",
       label: "Sales",
       items: [
@@ -139,6 +138,12 @@
           id: "sales_goals",
           label: "Goals",
           href: "sales-goals.html",
+          requireAnyOf: ["dgs_deals"],
+        },
+        {
+          id: "deal_calc",
+          label: "Deal Calculator",
+          href: "deal-calc.html",
           requireAnyOf: ["dgs_deals"],
         },
         { id: "deals", label: "Deals", href: "deals-v2.html", requireAnyOf: ["dgs_deals"] },

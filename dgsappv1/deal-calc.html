@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Deal Calculator — DGS Application</title>
+  <link rel="stylesheet" href="assets/dgs.css" />
+  <link rel="stylesheet" href="assets/dgs-v2.css" />
+</head>
+<body class="dgs-app dgs-deal-calc-v2">
+  <aside class="dgs-sidebar" id="dgs-sidebar">
+    <div class="dgs-sidebar-brand">
+      <div class="dgs-brand-text">
+        <span class="dgs-brand-eyebrow">Dynamic Gaming Solutions</span>
+        <span class="dgs-brand-title">DGS Application</span>
+      </div>
+      <button type="button" id="dgs-rail-toggle" class="dgs-rail-toggle" aria-expanded="true" title="Collapse navigation">◧</button>
+    </div>
+    <nav class="dgs-sidebar-nav" id="dgs-app-nav" aria-label="Application"></nav>
+    <div class="dgs-sidebar-account" id="sidebar-account" hidden>
+      <span class="dgs-sidebar-user" id="user-label"></span>
+      <button type="button" id="btn-sign-out" class="dgs-sidebar-signout">Sign out</button>
+    </div>
+  </aside>
+
+  <div id="dgs-nav-flyout" class="dgs-nav-flyout" hidden></div>
+
+  <div class="dgs-main dgs-v2-main">
+    <header class="dgs-v2-page-header dgs-dc-header">
+      <div>
+        <p class="dgs-v2-eyebrow">Sales</p>
+        <h1>Deal Calculator</h1>
+        <p class="dgs-v2-subtitle">Native lease underwriting · Ready Warehouse catalog · remaining book</p>
+      </div>
+      <div class="dgs-dc-header-actions">
+        <button type="button" class="dgs-v2-btn" id="btn-new">New deal</button>
+        <button type="button" class="dgs-v2-btn" id="btn-save">Save draft</button>
+        <button type="button" class="dgs-v2-btn dgs-v2-btn--primary" id="btn-submit">Submit</button>
+      </div>
+    </header>
+
+    <div id="error-box" class="dgs-v2-error" hidden></div>
+    <p class="dgs-dc-meta" id="dc-meta">Loading rates…</p>
+
+    <div class="dgs-dc-layout">
+      <section class="dgs-dc-panel" aria-label="Deal inputs">
+        <div class="dgs-dc-grid">
+          <label class="dgs-dc-field">Title
+            <input id="f-title" type="text" placeholder="Optional label" />
+          </label>
+          <label class="dgs-dc-field">Casino
+            <input id="f-casino" list="casino-list" type="text" placeholder="Select or type" autocomplete="off" />
+            <datalist id="casino-list"></datalist>
+          </label>
+          <label class="dgs-dc-field">Market
+            <select id="f-market"></select>
+          </label>
+          <label class="dgs-dc-field">House average ($/day)
+            <input id="f-house" type="number" min="0" step="5" />
+          </label>
+          <label class="dgs-dc-field">Lease model
+            <select id="f-model">
+              <option value="share">Revenue share</option>
+              <option value="fee">Daily fee</option>
+            </select>
+          </label>
+          <label class="dgs-dc-field" id="f-fee-wrap">Daily fee ($)
+            <input id="f-fee" type="number" min="0" step="1" />
+          </label>
+          <label class="dgs-dc-field">Term (months)
+            <input id="f-term" type="number" min="1" step="1" />
+          </label>
+          <label class="dgs-dc-field">Free period (days)
+            <input id="f-freem" type="number" min="0" step="1" />
+          </label>
+          <label class="dgs-dc-field">Shipping
+            <select id="f-ship">
+              <option value="flat">Flat</option>
+              <option value="per_mile">Per mile</option>
+              <option value="per_hour">Per hour</option>
+              <option value="gas">Gas</option>
+            </select>
+          </label>
+          <label class="dgs-dc-field">Miles
+            <input id="f-miles" type="number" min="0" step="1" />
+          </label>
+          <label class="dgs-dc-field">Hours
+            <input id="f-hours" type="number" min="0" step="0.1" />
+          </label>
+        </div>
+
+        <div class="dgs-dc-lines-head">
+          <h2>Cabinets</h2>
+          <button type="button" class="dgs-v2-btn" id="btn-add-line">Add line</button>
+        </div>
+        <div class="dgs-dc-table-wrap">
+          <table class="dgs-dc-table" id="lines-table">
+            <thead>
+              <tr>
+                <th>Mfr</th>
+                <th>Cabinet</th>
+                <th>Qty</th>
+                <th>Type</th>
+                <th>Share %</th>
+                <th>Cap $/d</th>
+                <th>Fee $/d</th>
+                <th>SW</th>
+                <th>CII</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="lines-body"></tbody>
+          </table>
+        </div>
+        <p class="dgs-dc-note">Lease investment uses remaining book (catalog price − fleet avg lifetime commission, floor 0). Software uses cabinet schedule when set, else $5k/machine. Mix share and fee per row for combination deals.</p>
+      </section>
+
+      <aside class="dgs-dc-aside" aria-label="Results">
+        <div id="pay-light" class="dgs-dc-light" hidden></div>
+        <div class="dgs-v2-metrics" id="kpi-row"></div>
+        <dl class="dgs-dc-costs" id="cost-breakdown"></dl>
+        <div id="chart" class="dgs-dc-chart" aria-hidden="true"></div>
+        <div class="dgs-dc-versions">
+          <div class="dgs-dc-lines-head">
+            <h2>Versions</h2>
+            <button type="button" class="dgs-v2-btn" id="btn-refresh-versions">Refresh</button>
+          </div>
+          <div id="versions-list" class="dgs-dc-versions-list"></div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script src="assets/auth.js"></script>
+  <script src="assets/shell.js"></script>
+  <script src="assets/deal-calc.js"></script>
+  <script>DGS.boot("deal_calc", () => DealCalc.init());</script>
+</body>
+</html>
