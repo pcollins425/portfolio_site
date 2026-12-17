@@ -127,7 +127,21 @@
       items: [
         { id: "vendors", label: "Vendors", href: "vendors-v2.html" },
         { id: "casinos", label: "Casinos", href: "casinos-v2.html" },
+      ],
+    },
+    {
+      // Sales pipeline home (2026-12-17). Move existing pieces first;
+      // Deal Calculator + Goals land here later — do not bury calc in Workbench.
+      id: "sales",
+      label: "Sales",
+      items: [
         { id: "deals", label: "Deals", href: "deals-v2.html", requireAnyOf: ["dgs_deals"] },
+        {
+          id: "project_workbench",
+          label: "Project Workbench",
+          href: "project-workbench.html",
+          requireAnyOf: ["dgs_projects_workbench"],
+        },
       ],
     },
     {
@@ -140,12 +154,6 @@
           label: "Work Orders",
           href: "work-orders.html",
           requireAnyOf: ["dgs_work_orders"],
-        },
-        {
-          id: "project_workbench",
-          label: "Project Workbench",
-          href: "project-workbench.html",
-          requireAnyOf: ["dgs_projects_workbench"],
         },
         {
           id: "software_vault",
