@@ -51,14 +51,32 @@
     else sessionStorage.removeItem(AUTH_TOKEN_KEY);
   }
 
-  function captureAuthTokenFromUrl() {
-    const token = params.get("auth_token");
-    if (!token) return;
-    setToken(token);
-    params.delete("auth_token");
+  async function captureLoginCodeFromUrl() {
+    const code = params.get("login_code");
+    if (!code) return;
+    params.delete("login_code");
     const qs = params.toString();
-    const next = `${window.location.pathname}${qs ? `?${qs}` : ""}`;
-    window.history.replaceState({}, "", next);
+    window.history.replaceState(
+      {},
+      "",
+      `${window.location.pathname}${qs ? `?${qs}` : ""}`
+    );
+    const res = await fetch(`${apiBase()}/api/auth/session`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ code }),
+    });
+    if (!res.ok) {
+      const body = await res.text();
+      const err = new Error(body || "Sign-in exchange failed");
+      err.status = res.status;
+      throw err;
+    }
+    const data = await res.json();
+    if (!data || !data.token) {
+      throw new Error("Sign-in exchange returned no token");
+    }
+    setToken(data.token);
   }
 
   function loginPageUrl(returnTo) {
@@ -142,7 +160,13 @@
 
   async function ensureAuth() {
     stripStaleLocalApiParam();
-    captureAuthTokenFromUrl();
+    try {
+      await captureLoginCodeFromUrl();
+    } catch (_err) {
+      setToken(null);
+      window.location.replace(loginPageUrl());
+      return false;
+    }
     let cfg = { required: false };
     try {
       const res = await fetch(`${apiBase()}/api/auth/config`);

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import logging
 import os
 import secrets
 import time
@@ -21,6 +23,23 @@ _GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 _GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo"
 _JWT_ALG = "HS256"
 _JWT_TTL_SECONDS = 60 * 60 * 12  # 12h demo session
+_EXCHANGE_CODE_TTL_SECONDS = 120
+_log = logging.getLogger("app.auth_service")
+
+
+class AuthFailure(ValueError):
+    """Login rejection with optional email + stable reason code for audit."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        reason: str = "other",
+        email: str | None = None,
+    ):
+        super().__init__(message)
+        self.reason = reason
+        self.email = email
 
 
 def auth_required() -> bool:
@@ -295,13 +314,20 @@ def google_login_url(return_to: str | None) -> str:
 def _verify_email_domain(email: str) -> None:
     domain = allowed_email_domain()
     if not email or "@" not in email:
-        raise ValueError("Google account has no email")
+        raise AuthFailure("Google account has no email", reason="no_email")
     if email.split("@", 1)[1].lower() != domain:
-        raise ValueError(f"Sign-in must use @{domain}")
+        raise AuthFailure(
+            f"Sign-in must use @{domain}",
+            reason="domain",
+            email=email,
+        )
 
 
 async def exchange_code_for_user(code: str, state_token: str) -> tuple[dict[str, Any], str]:
-    return_to = decode_oauth_state(state_token)
+    try:
+        return_to = decode_oauth_state(state_token)
+    except ValueError as exc:
+        raise AuthFailure(str(exc), reason="oauth_state") from exc
 
     async with httpx.AsyncClient(timeout=30.0) as client:
         token_res = await client.post(
@@ -316,28 +342,136 @@ async def exchange_code_for_user(code: str, state_token: str) -> tuple[dict[str,
             headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
         if token_res.status_code >= 400:
-            raise ValueError("Google token exchange failed")
+            raise AuthFailure("Google token exchange failed", reason="google_token")
         token_json = token_res.json()
         access_token = token_json.get("access_token")
         if not access_token:
-            raise ValueError("Google did not return an access token")
+            raise AuthFailure(
+                "Google did not return an access token",
+                reason="google_token",
+            )
 
         user_res = await client.get(
             _GOOGLE_USERINFO_URL,
             headers={"Authorization": f"Bearer {access_token}"},
         )
         if user_res.status_code >= 400:
-            raise ValueError("Google userinfo failed")
+            raise AuthFailure("Google userinfo failed", reason="google_userinfo")
         profile = user_res.json()
 
     email = (profile.get("email") or "").strip().lower()
     if not profile.get("verified_email", True):
-        raise ValueError("Google email is not verified")
+        raise AuthFailure(
+            "Google email is not verified",
+            reason="unverified_email",
+            email=email or None,
+        )
     _verify_email_domain(email)
 
     employee = _employee_by_email(email)
     if not employee:
-        raise ValueError("No active employee record for this email")
+        raise AuthFailure(
+            "No active employee record for this email",
+            reason="no_employee",
+            email=email,
+        )
 
     user = build_user_payload(employee)
     return user, return_to
+
+
+def _code_hash(code: str) -> str:
+    return hashlib.sha256(code.encode("utf-8")).hexdigest()
+
+
+def log_sign_in(
+    *,
+    outcome: str,
+    email: str | None = None,
+    employee_id: str | None = None,
+    failure_reason: str | None = None,
+    ip: str | None = None,
+    user_agent: str | None = None,
+) -> None:
+    """Append-only audit. Never raise into the login path."""
+    try:
+        mssql.execute(
+            """
+            INSERT INTO employees.auth_sign_in (
+                outcome, failure_reason, email, employee_id, ip, user_agent
+            )
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            (
+                outcome,
+                (failure_reason or None),
+                (email or None),
+                (employee_id or None),
+                (ip or None),
+                ((user_agent or "")[:512] or None),
+            ),
+            database=_catalog(),
+        )
+    except Exception:
+        _log.exception("auth_sign_in write failed")
+
+
+def mint_exchange_code(*, employee_id: str, email: str) -> str:
+    """Opaque one-time code; only SHA-256 hash is stored."""
+    code = secrets.token_urlsafe(32)
+    digest = _code_hash(code)
+    try:
+        mssql.execute(
+            """
+            DELETE FROM employees.auth_exchange_code
+            WHERE expires_at < SYSUTCDATETIME() OR used_at IS NOT NULL
+            """,
+            database=_catalog(),
+        )
+    except Exception:
+        _log.exception("auth_exchange_code cleanup failed")
+    mssql.execute(
+        """
+        INSERT INTO employees.auth_exchange_code (
+            code_hash, employee_id, email, expires_at
+        )
+        VALUES (
+            %s, %s, %s,
+            DATEADD(second, %s, SYSUTCDATETIME())
+        )
+        """,
+        (digest, employee_id, email, _EXCHANGE_CODE_TTL_SECONDS),
+        database=_catalog(),
+    )
+    return code
+
+
+def consume_exchange_code(code: str) -> dict[str, Any]:
+    """Single-use: mark used, rebuild user from SQL (fresh permissions)."""
+    raw = (code or "").strip()
+    if not raw or len(raw) > 200:
+        raise AuthFailure("Invalid or expired login code", reason="exchange_code")
+    digest = _code_hash(raw)
+    rows = mssql.query(
+        """
+        UPDATE employees.auth_exchange_code
+        SET used_at = SYSUTCDATETIME()
+        OUTPUT INSERTED.employee_id, INSERTED.email
+        WHERE code_hash = %s
+          AND used_at IS NULL
+          AND expires_at > SYSUTCDATETIME()
+        """,
+        (digest,),
+        database=_catalog(),
+    )
+    if not rows:
+        raise AuthFailure("Invalid or expired login code", reason="exchange_code")
+    email = (rows[0].get("email") or "").strip().lower()
+    employee = _employee_by_email(email)
+    if not employee:
+        raise AuthFailure(
+            "No active employee record for this email",
+            reason="no_employee",
+            email=email,
+        )
+    return build_user_payload(employee)

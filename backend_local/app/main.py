@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app import auth_service
 from app import settings as app_settings
 from app import view_as
 from app.routers import account_guide, analyst, assistant, assets, auth, commerce, commission_contract, contracts, distribution_agreements, documents, emaint_demo, employees, expenses, field, hubspot_webhook, mail_intake, market, master_revenue, media, parts_bom, parts_catalog, parts_inventory, parts_shop_accounts, public_inquire, slot_master, software_vault, theme_software_queue, view_as as view_as_router, warehouse_inventory
@@ -46,7 +47,7 @@ async def dev_view_readonly(request: Request, call_next):
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=auth_service.frontend_origins(),
     allow_methods=["*"],
     allow_headers=["*"],
 )
