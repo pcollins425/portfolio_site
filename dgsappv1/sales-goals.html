@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Goals — DGS Application</title>
+  <link rel="stylesheet" href="assets/dgs.css" />
+  <link rel="stylesheet" href="assets/dgs-v2.css" />
+  <style>
+    body.dgs-sales-goals .dgs-goals-meta {
+      font-size: 12px;
+      color: var(--dgs-v2-muted, #8b93a7);
+      margin: 0 0 16px;
+    }
+    body.dgs-sales-goals .dgs-goals-section {
+      margin-top: 22px;
+    }
+    body.dgs-sales-goals .dgs-goals-section h2 {
+      font-size: 15px;
+      margin: 0 0 10px;
+      font-weight: 600;
+    }
+    body.dgs-sales-goals .dgs-goals-grid2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+      gap: 18px;
+      align-items: start;
+    }
+    body.dgs-sales-goals .dgs-goals-bar {
+      position: relative;
+      height: 10px;
+      min-width: 120px;
+      background: var(--dgs-v2-surface-2, #1a2030);
+      border: 1px solid var(--dgs-v2-border, #2a3347);
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    body.dgs-sales-goals .dgs-goals-bar > i {
+      display: block;
+      height: 100%;
+    }
+    body.dgs-sales-goals .dgs-goals-bar > b {
+      position: absolute;
+      top: -2px;
+      bottom: -2px;
+      width: 2px;
+      background: var(--dgs-v2-text, #e8ecf4);
+    }
+    body.dgs-sales-goals .dgs-goals-good { color: #34d399; }
+    body.dgs-sales-goals .dgs-goals-mid { color: #fbbf24; }
+    body.dgs-sales-goals .dgs-goals-bad { color: #f87171; }
+    body.dgs-sales-goals .dgs-goals-note {
+      font-size: 12px;
+      color: var(--dgs-v2-muted, #8b93a7);
+      line-height: 1.55;
+      margin-top: 12px;
+    }
+    body.dgs-sales-goals .dgs-v2-metric-sub {
+      font-size: 11px;
+      color: var(--dgs-v2-muted, #8b93a7);
+      margin-top: 4px;
+      line-height: 1.35;
+    }
+    body.dgs-sales-goals .dgs-v2-table-wrap {
+      overflow: auto;
+      border: 1px solid var(--dgs-v2-border, #2a3347);
+      border-radius: 8px;
+    }
+    body.dgs-sales-goals table.dgs-goals-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    body.dgs-sales-goals table.dgs-goals-table th,
+    body.dgs-sales-goals table.dgs-goals-table td {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--dgs-v2-border, #2a3347);
+      text-align: left;
+      white-space: nowrap;
+    }
+    body.dgs-sales-goals table.dgs-goals-table th.num,
+    body.dgs-sales-goals table.dgs-goals-table td.num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    body.dgs-sales-goals table.dgs-goals-table tfoot td {
+      font-weight: 700;
+      border-top: 2px solid var(--dgs-v2-border, #2a3347);
+    }
+  </style>
+</head>
+<body class="dgs-app dgs-sales-goals">
+  <aside class="dgs-sidebar" id="dgs-sidebar">
+    <div class="dgs-sidebar-brand">
+      <div class="dgs-brand-text">
+        <span class="dgs-brand-eyebrow">Dynamic Gaming Solutions</span>
+        <span class="dgs-brand-title">DGS Application</span>
+      </div>
+      <button type="button" id="dgs-rail-toggle" class="dgs-rail-toggle" aria-expanded="true" title="Collapse navigation">◧</button>
+    </div>
+    <nav class="dgs-sidebar-nav" id="dgs-app-nav" aria-label="Application"></nav>
+    <div class="dgs-sidebar-account" id="sidebar-account" hidden>
+      <span class="dgs-sidebar-user" id="user-label"></span>
+      <button type="button" id="btn-sign-out" class="dgs-sidebar-signout">Sign out</button>
+    </div>
+  </aside>
+
+  <div id="dgs-nav-flyout" class="dgs-nav-flyout" hidden></div>
+
+  <div class="dgs-main dgs-v2-main">
+    <header class="dgs-v2-page-header">
+      <div>
+        <p class="dgs-v2-eyebrow">Sales</p>
+        <h1>Goals</h1>
+        <p class="dgs-v2-subtitle">HubSpot Sales Goals · same rollup as TJ’s Sales Team Performance</p>
+      </div>
+    </header>
+
+    <div id="error-box" class="dgs-v2-error" hidden></div>
+    <p class="dgs-goals-meta" id="goals-meta">Loading…</p>
+    <div class="dgs-v2-metrics" id="kpi-row" aria-label="Team goal summary"></div>
+    <div id="goals-body"></div>
+  </div>
+
+  <script src="assets/auth.js"></script>
+  <script src="assets/shell.js"></script>
+  <script src="assets/sales-goals.js"></script>
+  <script>DGS.boot("sales_goals", () => SalesGoals.init());</script>
+</body>
+</html>

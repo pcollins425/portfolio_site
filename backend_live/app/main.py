@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 
 from app import settings as app_settings
 from app import view_as
-from app.routers import account_guide, admin_employees, analyst, assistant, assets, auth, capacity_dashboard, commerce, commission_contract, container_logs, contracts, distribution_agreements, documents, emaint_demo, employees, expenses, field, field_dashboard, hubspot_webhook, mail_intake, market, master_revenue, media, page_chat, parts_bom, parts_catalog, parts_inventory, parts_shop_accounts, performance_intake, projects, projects_workbench, public_inquire, slot_master, software_vault, theme_hub, theme_software_queue, truck_inventory, view_as as view_as_router, warehouse_inventory, work_orders
+from app.routers import account_guide, admin_employees, analyst, assistant, assets, auth, capacity_dashboard, commerce, commission_contract, container_logs, contracts, distribution_agreements, documents, emaint_demo, employees, expenses, field, field_dashboard, hubspot_webhook, mail_intake, market, master_revenue, media, page_chat, parts_bom, parts_catalog, parts_inventory, parts_shop_accounts, performance_intake, projects, projects_workbench, public_inquire, sales_goals, slot_master, software_vault, theme_hub, theme_software_queue, truck_inventory, view_as as view_as_router, warehouse_inventory, work_orders
 from app.routers.v1 import health as v1_health
 
 app_settings.load_local_env()
@@ -69,6 +69,7 @@ app.include_router(commerce.casinos_router)
 app.include_router(commerce.vendors_router)
 app.include_router(distribution_agreements.router)
 app.include_router(commerce.deals_router)
+app.include_router(sales_goals.router)
 app.include_router(hubspot_webhook.router)
 app.include_router(assets.router)
 app.include_router(media.router)
