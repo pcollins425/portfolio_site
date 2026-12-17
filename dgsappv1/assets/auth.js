@@ -43,12 +43,50 @@
   }
 
   function getToken() {
-    return sessionStorage.getItem(AUTH_TOKEN_KEY);
+    try {
+      const local = localStorage.getItem(AUTH_TOKEN_KEY);
+      if (local) return local;
+    } catch (_err) {
+      /* private mode / blocked storage */
+    }
+    const session = sessionStorage.getItem(AUTH_TOKEN_KEY);
+    if (session) {
+      try {
+        localStorage.setItem(AUTH_TOKEN_KEY, session);
+        sessionStorage.removeItem(AUTH_TOKEN_KEY);
+      } catch (_err) {
+        /* keep session copy */
+      }
+      return session;
+    }
+    return null;
   }
 
   function setToken(token) {
-    if (token) sessionStorage.setItem(AUTH_TOKEN_KEY, token);
-    else sessionStorage.removeItem(AUTH_TOKEN_KEY);
+    if (token) {
+      try {
+        localStorage.setItem(AUTH_TOKEN_KEY, token);
+      } catch (_err) {
+        sessionStorage.setItem(AUTH_TOKEN_KEY, token);
+        return;
+      }
+      try {
+        sessionStorage.removeItem(AUTH_TOKEN_KEY);
+      } catch (_err2) {
+        /* ignore */
+      }
+      return;
+    }
+    try {
+      localStorage.removeItem(AUTH_TOKEN_KEY);
+    } catch (_err) {
+      /* ignore */
+    }
+    try {
+      sessionStorage.removeItem(AUTH_TOKEN_KEY);
+    } catch (_err2) {
+      /* ignore */
+    }
   }
 
   async function captureLoginCodeFromUrl() {
@@ -184,6 +222,7 @@
     }
     try {
       const me = await apiGet("/api/auth/me");
+      if (me && me.token) setToken(me.token);
       state.user = me.user;
       state.canViewAs = me.can_view_as === true;
       state.viewAs = me.view_as || null;

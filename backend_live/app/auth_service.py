@@ -23,7 +23,7 @@ _GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 _GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 _GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo"
 _JWT_ALG = "HS256"
-_JWT_TTL_SECONDS = 60 * 60 * 12  # 12h demo session
+_SESSION_MAX_SECONDS = 60 * 60 * 24 * 5  # absolute max from first sign-in
 _EXCHANGE_CODE_TTL_SECONDS = 120
 _ACTIVE_CACHE_TTL_SECONDS = 60
 _log = logging.getLogger("app.auth_service")
@@ -228,8 +228,24 @@ def build_user_payload(employee: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def issue_jwt(user: dict[str, Any]) -> str:
+def _session_start_from_claims(claims: dict[str, Any]) -> int:
+    raw = claims.get("session_start")
+    if raw is None:
+        raw = claims.get("iat")
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return int(time.time())
+
+
+def issue_jwt(user: dict[str, Any], *, session_start: int | None = None) -> str:
+    """Issue JWT. ``session_start`` is the absolute session clock (5-day cap)."""
     now = int(time.time())
+    started = int(session_start) if session_start is not None else now
+    if now < started:
+        started = now
+    if now - started > _SESSION_MAX_SECONDS:
+        raise ValueError("Session expired — sign in again")
     payload = {
         "sub": user["email"],
         "employee_id": user["employee_id"],
@@ -238,16 +254,37 @@ def issue_jwt(user: dict[str, Any]) -> str:
         "permissions": user.get("permissions") or {},
         "tables": user.get("tables") or [],
         "iat": now,
-        "exp": now + _JWT_TTL_SECONDS,
+        "session_start": started,
+        "exp": started + _SESSION_MAX_SECONDS,
     }
     return jwt.encode(payload, jwt_secret(), algorithm=_JWT_ALG)
 
 
 def decode_jwt(token: str) -> dict[str, Any]:
     try:
-        return jwt.decode(token, jwt_secret(), algorithms=[_JWT_ALG])
+        claims = jwt.decode(token, jwt_secret(), algorithms=[_JWT_ALG])
     except InvalidTokenError as exc:
         raise ValueError("invalid or expired token") from exc
+    started = _session_start_from_claims(claims)
+    if int(time.time()) - started > _SESSION_MAX_SECONDS:
+        raise ValueError("Session expired — sign in again")
+    return claims
+
+
+def refresh_user_session(token: str) -> tuple[dict[str, Any], str]:
+    """Rebuild permissions from SQL; keep the same 5-day session_start clock."""
+    claims = decode_jwt(token)
+    assert_session_employee_active(claims.get("employee_id"))
+    started = _session_start_from_claims(claims)
+    employee_id = str(claims.get("employee_id") or "").strip()
+    employee = employee_by_id(employee_id) if employee_id else None
+    if not employee:
+        email = (claims.get("sub") or "").strip().lower()
+        employee = _employee_by_email(email) if email else None
+    if not employee:
+        raise ValueError("Account is inactive")
+    user = build_user_payload(employee)
+    return user, issue_jwt(user, session_start=started)
 
 
 def _employee_is_active(employee_id: str) -> bool:

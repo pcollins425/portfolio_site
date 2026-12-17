@@ -12,7 +12,6 @@ from pydantic import BaseModel, Field
 
 from app import auth_service
 from app import view_as
-from app.auth_deps import _optional_user
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 _bearer = HTTPBearer(auto_error=False)
@@ -172,14 +171,29 @@ def auth_me(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
 ) -> dict[str, Any]:
     if not auth_service.auth_required():
-        return {"auth_required": False, "user": None, "can_view_as": False, "view_as": None}
-    user = _optional_user(credentials)
-    if not user:
+        return {
+            "auth_required": False,
+            "user": None,
+            "can_view_as": False,
+            "view_as": None,
+            "token": None,
+        }
+    if not credentials or credentials.scheme.lower() != "bearer":
         raise HTTPException(status_code=401, detail="Sign in required")
+    raw = (credentials.credentials or "").strip()
+    if not raw:
+        raise HTTPException(status_code=401, detail="Sign in required")
+    try:
+        user, token = auth_service.refresh_user_session(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     user = view_as.apply(user, request.headers.get(view_as.HEADER))
     return {
         "auth_required": True,
         "user": view_as.public_user(user),
         "can_view_as": bool(user.get("can_view_as")),
         "view_as": user.get("view_as"),
+        "token": token,
     }
