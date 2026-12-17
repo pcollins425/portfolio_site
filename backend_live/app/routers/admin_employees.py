@@ -9,6 +9,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from app import auth_service
 from app import mssql
 from app import permission_catalog as cat
 from app import view_as
@@ -402,6 +403,7 @@ def patch_employee(
             ref,
         ),
     )
+    auth_service.invalidate_active_cache(ref)
     updated = _employee_row(ref)
     return _employee_payload(updated)  # type: ignore[arg-type]
 

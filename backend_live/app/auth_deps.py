@@ -27,6 +27,7 @@ def _optional_user(
         return None
     try:
         claims = auth_service.decode_jwt(token)
+        auth_service.assert_session_employee_active(claims.get("employee_id"))
         return auth_service.user_from_claims(claims)
     except ValueError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc

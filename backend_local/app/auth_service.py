@@ -6,6 +6,7 @@ import hashlib
 import logging
 import os
 import secrets
+import threading
 import time
 from typing import Any
 from urllib.parse import urlencode, urlparse
@@ -24,7 +25,10 @@ _GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo"
 _JWT_ALG = "HS256"
 _JWT_TTL_SECONDS = 60 * 60 * 12  # 12h demo session
 _EXCHANGE_CODE_TTL_SECONDS = 120
+_ACTIVE_CACHE_TTL_SECONDS = 60
 _log = logging.getLogger("app.auth_service")
+_active_cache_lock = threading.Lock()
+_active_cache: dict[str, tuple[float, bool]] = {}
 
 
 class AuthFailure(ValueError):
@@ -244,6 +248,53 @@ def decode_jwt(token: str) -> dict[str, Any]:
         return jwt.decode(token, jwt_secret(), algorithms=[_JWT_ALG])
     except InvalidTokenError as exc:
         raise ValueError("invalid or expired token") from exc
+
+
+def _employee_is_active(employee_id: str) -> bool:
+    """Live active flag for offboard kill-switch (cached briefly)."""
+    eid = (employee_id or "").strip()
+    if not eid or len(eid) > 25:
+        return False
+    now = time.time()
+    with _active_cache_lock:
+        hit = _active_cache.get(eid)
+        if hit and hit[0] > now:
+            return hit[1]
+    try:
+        rows = mssql.query(
+            """
+            SELECT TOP 1 CAST(er.active AS int) AS active
+            FROM employees.employee_roles er
+            WHERE er.reference_key = %s
+            """,
+            (eid,),
+            database=_catalog(),
+            profile="dashboard",
+            load_env=False,
+        )
+        active = bool(rows and int(rows[0].get("active") or 0) == 1)
+    except Exception:
+        _log.exception("employee active check failed for %s", eid)
+        # Fail closed on DB errors during re-check — do not keep a dead session alive.
+        active = False
+    with _active_cache_lock:
+        _active_cache[eid] = (now + _ACTIVE_CACHE_TTL_SECONDS, active)
+    return active
+
+
+def assert_session_employee_active(employee_id: str | None) -> None:
+    """Raise if the JWT subject is inactive/missing (offboard lag kill)."""
+    if not _employee_is_active(str(employee_id or "")):
+        raise ValueError("Account is inactive")
+
+
+def invalidate_active_cache(employee_id: str | None = None) -> None:
+    """Drop cached active flags (optional after admin toggles active)."""
+    with _active_cache_lock:
+        if employee_id:
+            _active_cache.pop((employee_id or "").strip(), None)
+        else:
+            _active_cache.clear()
 
 
 def user_from_claims(claims: dict[str, Any]) -> dict[str, Any]:

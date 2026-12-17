@@ -9,6 +9,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app import auth_service
 from app import emaint_demo_permissions as perms
+from app import permission_catalog as cat
 from app import view_as
 
 _bearer = HTTPBearer(auto_error=False)
@@ -26,6 +27,7 @@ def _optional_user(
         return None
     try:
         claims = auth_service.decode_jwt(token)
+        auth_service.assert_session_employee_active(claims.get("employee_id"))
         return auth_service.user_from_claims(claims)
     except ValueError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
@@ -42,6 +44,39 @@ def require_demo_user(
         raise HTTPException(status_code=401, detail="Sign in required")
     target = request.headers.get(view_as.HEADER)
     return view_as.apply(user, target)
+
+
+def require_area_read(area: str):
+    """Close a route unless the effective permission map grants ``area``.
+
+    Auth off (user is None) stays open. The Technician role is not consulted.
+    """
+
+    def _dependency(
+        user: Annotated[dict[str, Any] | None, Depends(require_demo_user)],
+    ) -> dict[str, Any] | None:
+        if user is None:
+            return None
+        if not cat.has_area_read(user.get("permissions") or {}, area):
+            raise HTTPException(status_code=403, detail="Not available for this account")
+        return user
+
+    return _dependency
+
+
+def require_area_write(area: str):
+    """Close a route unless the effective map has write on ``area``."""
+
+    def _dependency(
+        user: Annotated[dict[str, Any] | None, Depends(require_demo_user)],
+    ) -> dict[str, Any] | None:
+        if user is None:
+            return None
+        if not cat.has_area_write(user.get("permissions") or {}, area):
+            raise HTTPException(status_code=403, detail="Not available for this account")
+        return user
+
+    return _dependency
 
 
 def require_table_read(
