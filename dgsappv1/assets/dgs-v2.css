@@ -9482,6 +9482,36 @@ body.dgs-deal-calc-v2 .dgs-dc-aside {
   background: rgba(15, 23, 42, 0.35);
   padding: 14px 16px 18px;
 }
+
+body.dgs-deal-calc-v2 .dgs-dc-aside {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  overflow: hidden;
+}
+
+body.dgs-deal-calc-v2 .dgs-dc-aside .dgs-v2-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+body.dgs-deal-calc-v2 .dgs-dc-aside .dgs-v2-metric {
+  padding: 6px 8px;
+  min-width: 0;
+}
+
+body.dgs-deal-calc-v2 .dgs-dc-aside .dgs-v2-metric-label {
+  font-size: 10px;
+}
+
+body.dgs-deal-calc-v2 .dgs-dc-aside .dgs-v2-metric-value {
+  font-size: 15px;
+  line-height: 1.15;
+}
 body.dgs-deal-calc-v2 .dgs-dc-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
@@ -9568,13 +9598,17 @@ body.dgs-deal-calc-v2 .dgs-dc-note {
 }
 body.dgs-deal-calc-v2 .dgs-dc-light {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  margin-bottom: 12px;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  margin: 0;
   border: 1px solid var(--dgs-v2-border);
-  font-size: 13px;
+  font-size: 12px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 body.dgs-deal-calc-v2 .dgs-dc-light.good {
   background: rgba(52, 211, 153, 0.12);
@@ -9588,22 +9622,20 @@ body.dgs-deal-calc-v2 .dgs-dc-light.bad {
   background: rgba(248, 113, 113, 0.12);
   border-color: rgba(248, 113, 113, 0.35);
 }
-body.dgs-deal-calc-v2 .dgs-dc-light span {
-  color: var(--dgs-v2-text-muted);
-  font-size: 12px;
-}
 body.dgs-deal-calc-v2 .dgs-dc-costs {
   display: grid;
-  gap: 6px;
-  margin: 12px 0;
-  font-size: 13px;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 14px;
+  margin: 0;
+  font-size: 12px;
+  flex-shrink: 0;
 }
 body.dgs-deal-calc-v2 .dgs-dc-costs > div {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   border-bottom: 1px solid var(--dgs-v2-border-soft);
-  padding-bottom: 4px;
+  padding: 2px 0;
 }
 body.dgs-deal-calc-v2 .dgs-dc-costs dt {
   color: var(--dgs-v2-text-muted);
@@ -9613,48 +9645,73 @@ body.dgs-deal-calc-v2 .dgs-dc-costs dd {
   font-variant-numeric: tabular-nums;
 }
 body.dgs-deal-calc-v2 .dgs-dc-chart {
-  margin: 8px 0 14px;
+  margin: 0;
+  flex: 0 0 auto;
+  max-height: 132px;
 }
 body.dgs-deal-calc-v2 .dgs-dc-chart svg {
   width: 100%;
   height: auto;
   display: block;
+  max-height: 132px;
+}
+body.dgs-deal-calc-v2 .dgs-dc-versions {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+body.dgs-deal-calc-v2 .dgs-dc-versions .dgs-dc-lines-head {
+  margin: 0;
+  flex-shrink: 0;
+}
+body.dgs-deal-calc-v2 .dgs-dc-versions .dgs-dc-lines-head h2 {
+  font-size: 12px;
 }
 body.dgs-deal-calc-v2 .dgs-dc-versions-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
+  min-height: 0;
+  overflow: auto;
+}
+body.dgs-deal-calc-v2 .dgs-dc-versions .dgs-dc-note {
+  margin: 0;
+  font-size: 11px;
 }
 body.dgs-deal-calc-v2 .dgs-dc-ver {
   border: 1px solid var(--dgs-v2-border-soft);
-  border-radius: 8px;
+  border-radius: 6px;
   overflow: hidden;
+  flex-shrink: 0;
 }
 body.dgs-deal-calc-v2 .dgs-dc-ver-main {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: 1px;
   width: 100%;
   text-align: left;
-  padding: 8px 10px;
+  padding: 5px 8px;
   background: transparent;
   border: 0;
   color: inherit;
   cursor: pointer;
   font: inherit;
+  font-size: 12px;
 }
 body.dgs-deal-calc-v2 .dgs-dc-ver-main:hover {
   background: rgba(110, 181, 255, 0.08);
 }
 body.dgs-deal-calc-v2 .dgs-dc-ver-main .dim {
   color: var(--dgs-v2-text-muted);
-  font-size: 11px;
+  font-size: 10px;
 }
 body.dgs-deal-calc-v2 .dgs-dc-ver-actions {
   display: flex;
   gap: 6px;
-  padding: 0 10px 8px;
+  padding: 0 8px 6px;
 }
 @media (max-width: 980px) {
   body.dgs-deal-calc-v2 .dgs-dc-layout {

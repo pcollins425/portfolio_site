@@ -349,11 +349,11 @@
 
   function chart(r) {
     const W = 640,
-      H = 220,
-      L = 48,
-      R = 14,
-      T0 = 14,
-      B = 28;
+      H = 128,
+      L = 40,
+      R = 10,
+      T0 = 8,
+      B = 22;
     const pw = W - L - R,
       ph = H - T0 - B;
     const M = Math.max(
@@ -515,15 +515,16 @@
     if (light) {
       light.hidden = false;
       light.className = "dgs-dc-light " + ps.k;
-      light.innerHTML = `<strong>${esc(ps.c)} light: ${esc(ps.t)}</strong><span>${esc(ps.n)}</span>`;
+      light.title = ps.n;
+      light.innerHTML = `<strong>${esc(ps.c)}: ${esc(ps.t)}</strong>`;
     }
     const kpi = $("kpi-row");
     if (kpi) {
       kpi.innerHTML = [
-        ["Investment", money(r.total)],
+        ["Invest", money(r.total)],
         ["Payback", Number.isFinite(r.payback) ? r.payback.toFixed(1) + " mo" : "—"],
         ["Monthly", money(r.monthly)],
-        ["ROI (" + r.term + " mo)", pct(r.roi)],
+        ["ROI", pct(r.roi)],
       ]
         .map(
           ([lab, val]) =>
