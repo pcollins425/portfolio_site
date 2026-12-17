@@ -20,20 +20,15 @@
   }
 
   async function api(path) {
-    const headers = { Accept: "application/json" };
-    if (window.DGS && typeof DGS.authHeaders === "function") {
-      Object.assign(headers, DGS.authHeaders());
-    }
-    const res = await fetch(`${API_BASE}${path}`, { credentials: "include", headers });
+    // Match deals-v2: DGSAuth bearer headers, no credentials:include (CORS).
+    const headers = window.DGSAuth ? DGSAuth.authHeaders() : {};
+    const res = await fetch(`${API_BASE}${path}`, { headers });
+    const body = await res.json().catch(() => ({}));
     if (!res.ok) {
-      let detail = res.statusText;
-      try {
-        const j = await res.json();
-        detail = j.detail || detail;
-      } catch (_) {}
+      const detail = body.detail || body.message || res.statusText;
       throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
     }
-    return res.json();
+    return body;
   }
 
   function fmtNum(n) {
@@ -177,7 +172,7 @@
     const excluded = payload.excluded_inactive || [];
 
     let html = `<section class="dgs-goals-section"><h2>By rep</h2>
-      <div class="dgs-v2-table-wrap"><table class="dgs-goals-table"><thead><tr>
+      <div class="dgs-goals-table-wrap"><table class="dgs-goals-table"><thead><tr>
         <th>Rep</th><th>Team</th><th class="num">Goal</th><th class="num">Progress</th><th class="num">% of goal</th>
         <th>Progress against goal <span style="font-weight:400;text-transform:none">(line = today's pace)</span></th>
         <th class="num">vs pace</th><th class="num">Left to goal</th><th class="num">Year-end at this rate</th><th>Status</th>
@@ -212,7 +207,7 @@
 
     html += `<div class="dgs-goals-grid2 dgs-goals-section">
       <section><h2>By team</h2>
-        <div class="dgs-v2-table-wrap"><table class="dgs-goals-table"><thead><tr>
+        <div class="dgs-goals-table-wrap"><table class="dgs-goals-table"><thead><tr>
           <th>Team</th><th class="num">Reps</th><th class="num">Goal</th><th class="num">Progress</th><th class="num">% of goal</th><th class="num">vs pace</th>
         </tr></thead><tbody>`;
     for (const [k, t] of Object.entries(teams).sort((a, b) => b[1].t - a[1].t)) {
@@ -225,7 +220,7 @@
     }
     html += `</tbody></table></div></section><section><h2>Month by month</h2>`;
     if (hasMonths) {
-      html += `<div class="dgs-v2-table-wrap" style="max-height:280px"><table class="dgs-goals-table"><thead><tr>
+      html += `<div class="dgs-goals-table-wrap" style="max-height:280px"><table class="dgs-goals-table"><thead><tr>
         <th>Month</th><th class="num">Goal</th><th class="num">Progress</th><th class="num">% of goal</th>
       </tr></thead><tbody>`;
       for (const m of Object.keys(months).sort()) {
@@ -243,7 +238,7 @@
 
     if (excluded.length) {
       html += `<section class="dgs-goals-section"><h2>Excluded (inactive employees)</h2>
-        <div class="dgs-v2-table-wrap"><table class="dgs-goals-table"><thead><tr>
+        <div class="dgs-goals-table-wrap"><table class="dgs-goals-table"><thead><tr>
           <th>Rep</th><th>Team</th><th class="num">Goal</th><th class="num">Progress</th>
         </tr></thead><tbody>`;
       for (const u of excluded) {

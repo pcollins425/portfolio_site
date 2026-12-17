@@ -26,6 +26,7 @@ body.dgs-assets-v2.dgs-app,
 body.dgs-vendors-v2.dgs-app,
 body.dgs-casinos-v2.dgs-app,
 body.dgs-deals-v2.dgs-app,
+body.dgs-sales-goals-v2.dgs-app,
 body.dgs-asset-hub.dgs-app,
 body.dgs-casino-hub.dgs-app,
 body.dgs-vendor-hub.dgs-app,
@@ -52,6 +53,7 @@ body.dgs-assets-v2 .dgs-v2-main,
 body.dgs-vendors-v2 .dgs-v2-main,
 body.dgs-casinos-v2 .dgs-v2-main,
 body.dgs-deals-v2 .dgs-v2-main,
+body.dgs-sales-goals-v2 .dgs-v2-main,
 body.dgs-asset-hub .dgs-v2-main,
 body.dgs-casino-hub .dgs-v2-main,
 body.dgs-vendor-hub .dgs-v2-main,
@@ -9323,4 +9325,122 @@ body.dgs-truck-inventory-v2 .dgs-v2-metrics {
   border-radius: 12px;
   padding: 12px;
   margin-bottom: 10px;
+}
+
+/* ===== Sales Goals (v2) ===== */
+body.dgs-sales-goals-v2 .dgs-v2-main {
+  overflow: auto;
+}
+
+body.dgs-sales-goals-v2 .dgs-goals-meta {
+  font-size: 12px;
+  color: var(--dgs-v2-text-muted);
+  margin: 0;
+}
+
+body.dgs-sales-goals-v2 .dgs-goals-section {
+  margin-top: 8px;
+}
+
+body.dgs-sales-goals-v2 .dgs-goals-section h2 {
+  font-size: 15px;
+  margin: 0 0 10px;
+  font-weight: 600;
+  color: var(--dgs-v2-heading);
+}
+
+body.dgs-sales-goals-v2 .dgs-goals-grid2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 18px;
+  align-items: start;
+}
+
+body.dgs-sales-goals-v2 .dgs-goals-bar {
+  position: relative;
+  height: 10px;
+  min-width: 120px;
+  background: var(--dgs-v2-card-head);
+  border: 1px solid var(--dgs-v2-border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+body.dgs-sales-goals-v2 .dgs-goals-bar > i {
+  display: block;
+  height: 100%;
+}
+
+body.dgs-sales-goals-v2 .dgs-goals-bar > b {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  background: var(--dgs-v2-heading);
+}
+
+body.dgs-sales-goals-v2 .dgs-goals-good { color: #34d399; }
+body.dgs-sales-goals-v2 .dgs-goals-mid { color: #fbbf24; }
+body.dgs-sales-goals-v2 .dgs-goals-bad { color: #f87171; }
+
+body.dgs-sales-goals-v2 .dgs-goals-note {
+  font-size: 12px;
+  color: var(--dgs-v2-text-muted);
+  line-height: 1.55;
+  margin-top: 12px;
+}
+
+body.dgs-sales-goals-v2 .dgs-v2-metric-sub {
+  font-size: 11px;
+  color: var(--dgs-v2-text-muted);
+  margin-top: 4px;
+  line-height: 1.35;
+}
+
+body.dgs-sales-goals-v2 .dgs-goals-table-wrap {
+  overflow: auto;
+  border: 1px solid var(--dgs-v2-border);
+  border-radius: 10px;
+  background: var(--dgs-v2-card);
+}
+
+body.dgs-sales-goals-v2 table.dgs-goals-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+body.dgs-sales-goals-v2 table.dgs-goals-table th,
+body.dgs-sales-goals-v2 table.dgs-goals-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--dgs-v2-border);
+  text-align: left;
+  white-space: nowrap;
+  color: var(--dgs-v2-text);
+}
+
+body.dgs-sales-goals-v2 table.dgs-goals-table th {
+  color: var(--dgs-v2-text-muted);
+  font-weight: 600;
+  background: var(--dgs-v2-card-head);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+body.dgs-sales-goals-v2 table.dgs-goals-table th.num,
+body.dgs-sales-goals-v2 table.dgs-goals-table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+body.dgs-sales-goals-v2 .dgs-v2-metrics {
+  flex-shrink: 0;
+}
+
+@media (max-width: 900px) {
+  body.dgs-sales-goals-v2 .dgs-v2-main {
+    padding: 12px;
+    padding-bottom: var(--dgs-v2-system-nav-clear);
+  }
 }
